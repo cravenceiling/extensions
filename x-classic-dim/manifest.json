@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Classic Dim for X",
+  "version": "1.0.0",
+  "description": "Brings back Twitter's original Dim theme on X and hides sidebar distractions.",
+  "permissions": ["storage"],
+  "action": {
+    "default_title": "Classic Dim for X",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://twitter.com/*",
+        "https://mobile.x.com/*",
+        "https://mobile.twitter.com/*"
+      ],
+      "js": ["dim.js", "unhook.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "x-classic-dim@cravenceiling",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

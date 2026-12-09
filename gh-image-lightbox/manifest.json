@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Image Lightbox for GitHub",
+  "version": "1.0.0",
+  "description": "Opens images in GitHub pull requests, issues and comments in a lightbox instead of a new tab.",
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*"],
+      "js": ["content.js"],
+      "css": ["lightbox.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "gh-image-lightbox@cravenceiling",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}
