@@ -6,6 +6,7 @@ Small browser extensions for Chrome, Firefox and other Chromium browsers (Edge, 
 | --- | --- |
 | [gh-image-lightbox](gh-image-lightbox) | Opens images in GitHub pull requests, issues and comments in a lightbox instead of a new tab. |
 | [x-classic-dim](x-classic-dim) | Brings back Twitter's original Dim theme on X and hides sidebar distractions. |
+| [reject-cookies](reject-cookies) | Clicks "Reject all" on cookie banners, or hides them when there is no reject button. Never accepts. |
 
 ## Install from source
 
