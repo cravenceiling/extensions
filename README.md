@@ -31,7 +31,11 @@ From an extension's folder:
 zip -r ../<name>.zip . -x '*.md' -x '.DS_Store'
 ```
 
-That's enough to sign a Firefox add-on as unlisted. Listing on the Chrome Web Store or addons.mozilla.org also needs icons, which these extensions don't have yet.
+The same zip works for the Chrome Web Store and for addons.mozilla.org, listed or unlisted. Each extension's `icons/icon.svg` is the source for its PNG icons:
+
+```sh
+for s in 16 32 48 128; do rsvg-convert -w $s -h $s icons/icon.svg -o icons/icon$s.png; done
+```
 
 ## License
 
