@@ -24,6 +24,12 @@ Small browser extensions for Chrome, Firefox and other Chromium browsers (Edge, 
 
 Firefox removes temporary add-ons on restart. To keep one installed, sign it on [addons.mozilla.org](https://addons.mozilla.org/developers/) as an unlisted add-on, or use Firefox Developer Edition with `xpinstall.signatures.required` set to `false`.
 
+## Develop
+
+`./dev.sh` opens Helium with a separate profile in `~/.helium-dev` and every extension in this repository loaded. Run it again after changing code to restart that window with the new code. Your main browser profile is not touched. Set `BROWSER` to use another Chromium browser. Google Chrome ignores `--load-extension` since version 137, so use Chromium, Helium or Chrome for Testing.
+
+The window listens for the Chrome DevTools Protocol on `127.0.0.1:9333` (`PORT` changes it), so test scripts can open pages and take screenshots in it.
+
 ## Package
 
 From an extension's folder:
