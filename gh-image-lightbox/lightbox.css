@@ -1,5 +1,4 @@
-.markdown-body a[href*="/user-attachments/assets/"] img,
-.markdown-body a[href*="githubusercontent.com"] img {
+.ghil-target {
   cursor: zoom-in;
 }
 
@@ -67,6 +66,7 @@ html:has(.ghil[open]) {
   opacity: 0.8;
 }
 
+.ghil-link,
 .ghil-original {
   color: #fff !important;
   text-decoration: underline;
