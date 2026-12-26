@@ -93,11 +93,15 @@
   let observer = null;
   let timer = 0;
   let stopTimer = 0;
+  let fullTimer = 0;
   // Clicking waits for storage, so a paused site never gets a click. Hiding
   // starts right away so banners don't flash.
   let allowed = false;
   let rejected = false;
   let unlockScheduled = false;
+  let changed = false;
+  const added = [];
+  const seen = new Set();
   // Styles changed to turn scrolling back on, with the page's own inline value.
   const unlocked = [];
 
@@ -124,10 +128,20 @@
     return position === "fixed" || position === "sticky";
   }
 
-  function banners() {
-    const found = [...document.querySelectorAll(KNOWN_BANNERS)];
-    for (const el of document.querySelectorAll(GENERIC_BANNERS)) {
-      if (el.classList.contains(HIDDEN_CLASS) || isFloating(el)) {
+  function banners(roots) {
+    for (const root of roots) {
+      if (root !== document && root.matches(KNOWN_BANNERS)) seen.add(root);
+      for (const el of root.querySelectorAll(KNOWN_BANNERS)) seen.add(el);
+      const generic = [...root.querySelectorAll(GENERIC_BANNERS)];
+      if (root !== document && root.matches(GENERIC_BANNERS)) generic.push(root);
+      // A generic candidate's stylesheet may still be loading.
+      for (const el of generic) seen.add(el);
+    }
+    const found = [];
+    for (const el of seen) {
+      if (!el.isConnected) seen.delete(el);
+      else if (el.matches(KNOWN_BANNERS)) found.push(el);
+      else if (el.matches(GENERIC_BANNERS) && (el.classList.contains(HIDDEN_CLASS) || isFloating(el))) {
         el.classList.add(HIDDEN_CLASS);
         found.push(el);
       }
@@ -158,8 +172,31 @@
     el.style.setProperty(prop, value, "important");
   }
 
-  function scan() {
-    const containers = banners();
+  function scan(full = true) {
+    const roots = [];
+    if (full) {
+      changed = false;
+      roots.push(document);
+    } else {
+      const nodes = new Set();
+      let previous = null;
+      for (const records of added) {
+        for (const record of records) {
+          // That node's whole subtree is searched, so this record adds nothing.
+          if (previous?.contains(record.target)) continue;
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1 && node.isConnected) { nodes.add(node); previous = node; }
+          }
+        }
+      }
+      for (const node of nodes) {
+        let parent = node.parentElement;
+        while (parent && !nodes.has(parent)) parent = parent.parentElement;
+        if (!parent) roots.push(node);
+      }
+    }
+    added.length = 0;
+    const containers = banners(roots);
     if (!containers.length || !allowed) return;
     if (!rejected) {
       for (const container of containers) {
@@ -184,12 +221,17 @@
   // setTimeout instead of requestAnimationFrame: rAF doesn't run in
   // background tabs, so a tab opened in the background would never be scanned.
   function schedule() {
-    if (!timer) timer = setTimeout(() => { timer = 0; scan(); }, 150);
+    if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
+  }
+
+  function scanAll() {
+    if (changed) scan();
   }
 
   function startStopTimer() {
     if (document.visibilityState === "visible") {
       stopTimer = setTimeout(stopWatching, WATCH_MS);
+      fullTimer = setTimeout(scanAll, 6000);
       document.removeEventListener("visibilitychange", startStopTimer);
     }
   }
@@ -202,8 +244,16 @@
       (document.head || document.documentElement).appendChild(style);
     }
     if (observer) return;
-    observer = new MutationObserver(schedule);
+    observer = new MutationObserver((records) => {
+      // Keep parser batches intact; walking every added node here delays parsing.
+      added.push(records);
+      changed = true;
+      schedule();
+    });
     observer.observe(document.documentElement, { childList: true, subtree: true });
+    scan();
+    // IDs and classes can change after their elements were inserted.
+    if (document.readyState !== "complete") window.addEventListener("load", scanAll, { once: true });
     schedule();
     document.addEventListener("visibilitychange", startStopTimer);
     startStopTimer();
@@ -212,6 +262,8 @@
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
     clearTimeout(stopTimer);
+    clearTimeout(fullTimer);
+    window.removeEventListener("load", scanAll);
     document.removeEventListener("visibilitychange", startStopTimer);
   }
 
@@ -219,6 +271,8 @@
     allowed = false;
     unlockScheduled = false;
     stopWatching();
+    added.length = 0;
+    seen.clear();
     document.getElementById(STYLE_ID)?.remove();
     for (const el of document.querySelectorAll(`.${HIDDEN_CLASS}`)) el.classList.remove(HIDDEN_CLASS);
     for (const { el, prop, value, priority } of unlocked.splice(0)) {
