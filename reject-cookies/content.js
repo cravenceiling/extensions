@@ -220,6 +220,9 @@
     queued = 0;
     changed.clear();
     const containers = banners(roots);
+    // Once watching has stopped, only follow-up full scans run, and each
+    // rebuilds the candidates, so keeping them would only hold page nodes.
+    if (!observer) seen.clear();
     if (!containers.length || !allowed) return;
     if (!rejected) {
       for (const container of containers) {
@@ -297,6 +300,8 @@
     if (observer) { observer.disconnect(); observer = null; }
     if (attributeObserver) { attributeObserver.disconnect(); attributeObserver = null; }
     clearTimeout(stopTimer);
+    // A scan still pending uses the candidates and clears them after.
+    if (!timer) seen.clear();
     window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", startStopTimer);
   }
@@ -305,7 +310,12 @@
     allowed = false;
     unlockScheduled = false;
     stopWatching();
+    clearTimeout(timer);
+    timer = 0;
     added.length = 0;
+    queued = 0;
+    overflow = false;
+    changed.clear();
     seen.clear();
     document.getElementById(STYLE_ID)?.remove();
     for (const el of document.querySelectorAll(`.${HIDDEN_CLASS}`)) el.classList.remove(HIDDEN_CLASS);
