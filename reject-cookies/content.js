@@ -251,7 +251,9 @@
       // Keep parser batches intact; walking every added node here delays parsing.
       // A throttled background tab can queue minutes of records, and each one
       // holds its removed nodes, so past a cap one full scan replaces them.
-      if ((queued += records.length) > 5000) { added.length = 0; overflow = true; }
+      // Visible tabs scan every 150 ms; a large page's parser alone passes
+      // the cap there, and full scans would replace cheap incremental ones.
+      if (document.hidden && (queued += records.length) > 5000) { added.length = 0; overflow = true; }
       else added.push(records);
       schedule();
     });
