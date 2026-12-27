@@ -222,8 +222,9 @@
     queued = 0;
     changed.clear();
     const containers = banners(roots);
-    // Once watching has stopped, only follow-up full scans run, and each
-    // rebuilds the candidates, so keeping them would only hold page nodes.
+    // Once watching has stopped, the scans still to come are full follow-ups,
+    // which rebuild the candidates, and at most one already pending, so
+    // keeping them would only hold page nodes.
     if (!observer) seen.clear();
     if (!containers.length || !allowed) return;
     if (!rejected) {
@@ -242,7 +243,8 @@
       unlockScheduled = true;
       // Scan again too: buttons inside an iframe can appear after the last
       // change the observer sees.
-      for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { scan(); unlockScroll(); }, ms);
+      // A site paused since then keeps its banner, so skip these.
+      for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(); unlockScroll(); } }, ms);
     }
   }
 
@@ -280,10 +282,11 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
-    // of the cap and the batch size above.
+    // of the cap and the batch size above. A candidate's class change can make
+    // it fixed, so it counts even when the new class names no banner.
     attributeObserver = new MutationObserver((records) => {
       for (const { target, attributeName } of records) {
-        if (attributeName !== "class" || CLASS_HINT.test(target.getAttribute("class"))) changed.add(target);
+        if (attributeName !== "class" || seen.has(target) || CLASS_HINT.test(target.getAttribute("class"))) changed.add(target);
       }
       if (changed.size) schedule();
     });
