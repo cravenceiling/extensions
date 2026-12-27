@@ -151,17 +151,19 @@
       // A generic candidate's stylesheet may still be loading.
       for (const el of generic) seen.add(el);
     }
-    const found = [];
+    const known = [];
+    const generic = [];
     for (const el of seen) {
       if (!el.isConnected) seen.delete(el);
-      else if (el.matches(KNOWN_BANNERS)) found.push(el);
+      else if (el.matches(KNOWN_BANNERS)) known.push(el);
       else if (el.matches(GENERIC_BANNERS)) {
         // Adding a class it already has still fires an attribute record.
-        if (el.classList.contains(HIDDEN_CLASS)) found.push(el);
-        else if (isFloating(el)) { el.classList.add(HIDDEN_CLASS); found.push(el); }
+        if (el.classList.contains(HIDDEN_CLASS)) generic.push(el);
+        else if (isFloating(el)) { el.classList.add(HIDDEN_CLASS); generic.push(el); }
       }
     }
-    return found;
+    // A platform's own reject button is the surest one, so try those first.
+    return known.concat(generic);
   }
 
   // A banner that was hidden instead of rejected can leave its scroll lock
