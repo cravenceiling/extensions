@@ -133,7 +133,11 @@
   function banners() {
     const found = [...document.querySelectorAll(KNOWN_BANNERS)];
     for (const el of document.getElementsByTagName("*")) {
-      if (!GENERIC_HINT.test(el.getAttribute("class") || "") && !GENERIC_HINT.test(el.getAttribute("id") || "")) continue;
+      // Arbitrary-value utility classes are never a banner's name, but can
+      // contain one: X's toast layer has bottom-[calc(var(--x-cookie-banner-clearance)+20px)].
+      const idHit = GENERIC_HINT.test(el.getAttribute("id") || "");
+      if (!idHit && !(GENERIC_HINT.test(el.getAttribute("class") || "") &&
+          [...el.classList].some((c) => !/[[(]/.test(c) && GENERIC_HINT.test(c)))) continue;
       if (!el.matches(GENERIC_BANNERS)) continue;
       if (el.classList.contains(HIDDEN_CLASS) || isFloating(el)) {
         el.classList.add(HIDDEN_CLASS);
