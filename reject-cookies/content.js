@@ -38,12 +38,18 @@
   // Class/id fragments that usually mean a cookie banner. Too broad to hide
   // blindly (a page wrapper can be called "has-cookie-consent"), so these are
   // only hidden when they are fixed or sticky, like a real banner.
-  const GENERIC_BANNERS = [
+  const GENERIC_FRAGMENTS = [
     "cookie-banner", "cookiebanner", "cookie-consent", "cookieconsent", "cookie-notice", "consent-banner", "cookie-bar", "cookie-popup",
     "cookie-wall", "cookiewall", "consent-wall", "cmpwall", "cookie-overlay", "consent-overlay", "cmp-overlay",
-  ]
+  ];
+  const GENERIC_BANNERS = GENERIC_FRAGMENTS
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
+  // Querying GENERIC_BANNERS directly is slow. Each of its case-insensitive
+  // selectors scans every element's whole class string, and utility-CSS pages
+  // have long ones. This regex reads each string once and passes only the few
+  // candidates that need the exact selector check.
+  const GENERIC_HINT = new RegExp(GENERIC_FRAGMENTS.join("|"), "i");
 
   // Reject buttons with stable ids/classes, tried before any text matching.
   const KNOWN_REJECT = [
@@ -126,7 +132,9 @@
 
   function banners() {
     const found = [...document.querySelectorAll(KNOWN_BANNERS)];
-    for (const el of document.querySelectorAll(GENERIC_BANNERS)) {
+    for (const el of document.getElementsByTagName("*")) {
+      if (!GENERIC_HINT.test(el.getAttribute("class") || "") && !GENERIC_HINT.test(el.getAttribute("id") || "")) continue;
+      if (!el.matches(GENERIC_BANNERS)) continue;
       if (el.classList.contains(HIDDEN_CLASS) || isFloating(el)) {
         el.classList.add(HIDDEN_CLASS);
         found.push(el);
