@@ -102,6 +102,8 @@
   let unlockScheduled = false;
   const added = [];
   let queued = 0;
+  // Records since injection, a rough size of the page.
+  let recorded = 0;
   let overflow = false;
   const seen = new Set();
   // Styles changed to turn scrolling back on, with the page's own inline value.
@@ -177,7 +179,11 @@
 
   function scan(full = true) {
     const roots = [];
-    if (full || overflow) {
+    // Walking a batch that makes up most of the page (a large page parsed in
+    // one go) costs more than searching the document. Since this needs the
+    // page to have doubled, these full scans add up to about two of the
+    // final page.
+    if (full || overflow || queued * 2 > recorded) {
       overflow = false;
       roots.push(document);
     } else {
@@ -253,8 +259,10 @@
       // holds its removed nodes, so past a cap one full scan replaces them.
       // Visible tabs scan every 150 ms; a large page's parser alone passes
       // the cap there, and full scans would replace cheap incremental ones.
-      if (document.hidden && (queued += records.length) > 5000) { added.length = 0; overflow = true; }
-      else added.push(records);
+      queued += records.length;
+      recorded += records.length;
+      if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
+      else if (!overflow) added.push(records);
       schedule();
     });
     // IDs and classes can change after their elements were inserted.
