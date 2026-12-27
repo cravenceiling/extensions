@@ -45,18 +45,23 @@
   const GENERIC_BANNERS = GENERIC_FRAGMENTS
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
-  // Querying GENERIC_BANNERS directly is slow. Each of its 30 case-insensitive
-  // selectors scans every element's whole class string, and utility-CSS pages
-  // have long ones. These selectors find the few candidates natively, and only
-  // those get the regex and the exact selector check. Ids are short, so they
-  // stay case-insensitive. Class strings get case-sensitive stems, which skip
-  // the case folding: without the first letter they cover lowercase,
-  // Capitalized and camelCase names, plus UPPERCASE ones. A JS walk over the
+  // Querying GENERIC_BANNERS directly is slow: each of its 15 case-insensitive
+  // class selectors scans every element's whole class string, and utility-CSS
+  // pages have long ones. These selectors find the few candidates natively,
+  // and only those get the regex and the exact selector check. Ids are short,
+  // so they stay case-insensitive. Class stems are case-sensitive, which skips
+  // the case folding. Dropping the first letter covers lowercase, Capitalized
+  // and camelCase names, and the cmp stems list the casings sites use. A name
+  // mixed-case past that, like COokie-banner, is missed. A JS walk over the
   // elements instead is slower on pages with 100k+ elements: the content
   // script's world builds a wrapper object for each element it touches.
   const GENERIC_CANDIDATES = [
     ...["cookie", "consent", "cmp"].map((s) => `[id*="${s}" i]`),
-    ...["ookie", "OOKIE", "onsent", "ONSENT", "mpwall", "mpWall", "MPWALL", "mp-overlay", "MP-OVERLAY"].map((s) => `[class*="${s}"]`),
+    ...[
+      "ookie", "OOKIE", "onsent", "ONSENT",
+      "mpwall", "mpWall", "MPwall", "MPWall", "MPWALL",
+      "mp-overlay", "mp-Overlay", "MP-overlay", "MP-Overlay", "MP-OVERLAY",
+    ].map((s) => `[class*="${s}"]`),
   ].join(",");
   const GENERIC_HINT = new RegExp(GENERIC_FRAGMENTS.join("|"), "i");
 
