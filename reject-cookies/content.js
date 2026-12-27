@@ -45,6 +45,8 @@
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
 
+  const BANNERS = KNOWN_BANNERS + "," + GENERIC_BANNERS;
+
   // Reject buttons with stable ids/classes, tried before any text matching.
   const KNOWN_REJECT = [
     "#onetrust-reject-all-handler",
@@ -93,13 +95,11 @@
   let observer = null;
   let timer = 0;
   let stopTimer = 0;
-  let fullTimer = 0;
   // Clicking waits for storage, so a paused site never gets a click. Hiding
   // starts right away so banners don't flash.
   let allowed = false;
   let rejected = false;
   let unlockScheduled = false;
-  let changed = false;
   const added = [];
   const seen = new Set();
   // Styles changed to turn scrolling back on, with the page's own inline value.
@@ -141,9 +141,10 @@
     for (const el of seen) {
       if (!el.isConnected) seen.delete(el);
       else if (el.matches(KNOWN_BANNERS)) found.push(el);
-      else if (el.matches(GENERIC_BANNERS) && (el.classList.contains(HIDDEN_CLASS) || isFloating(el))) {
-        el.classList.add(HIDDEN_CLASS);
-        found.push(el);
+      else if (el.matches(GENERIC_BANNERS)) {
+        // Adding a class it already has still fires an attribute record.
+        if (el.classList.contains(HIDDEN_CLASS)) found.push(el);
+        else if (isFloating(el)) { el.classList.add(HIDDEN_CLASS); found.push(el); }
       }
     }
     return found;
@@ -175,7 +176,6 @@
   function scan(full = true) {
     const roots = [];
     if (full) {
-      changed = false;
       roots.push(document);
     } else {
       const nodes = new Set();
@@ -184,6 +184,10 @@
         for (const record of records) {
           // That node's whole subtree is searched, so this record adds nothing.
           if (previous?.contains(record.target)) continue;
+          if (record.type === "attributes") {
+            if (record.target.matches(BANNERS)) seen.add(record.target);
+            continue;
+          }
           for (const node of record.addedNodes) {
             if (node.nodeType === 1 && node.isConnected) { nodes.add(node); previous = node; }
           }
@@ -224,14 +228,9 @@
     if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
   }
 
-  function scanAll() {
-    if (changed) scan();
-  }
-
   function startStopTimer() {
     if (document.visibilityState === "visible") {
       stopTimer = setTimeout(stopWatching, WATCH_MS);
-      fullTimer = setTimeout(scanAll, 6000);
       document.removeEventListener("visibilitychange", startStopTimer);
     }
   }
@@ -247,13 +246,15 @@
     observer = new MutationObserver((records) => {
       // Keep parser batches intact; walking every added node here delays parsing.
       added.push(records);
-      changed = true;
       schedule();
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    scan();
     // IDs and classes can change after their elements were inserted.
-    if (document.readyState !== "complete") window.addEventListener("load", scanAll, { once: true });
+    observer.observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
+    });
+    scan();
+    // A cached candidate's stylesheet may load without any DOM change.
+    if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
     schedule();
     document.addEventListener("visibilitychange", startStopTimer);
     startStopTimer();
@@ -262,8 +263,7 @@
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
     clearTimeout(stopTimer);
-    clearTimeout(fullTimer);
-    window.removeEventListener("load", scanAll);
+    window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", startStopTimer);
   }
 
