@@ -38,14 +38,19 @@
   // Class/id fragments that usually mean a cookie banner. Too broad to hide
   // blindly (a page wrapper can be called "has-cookie-consent"), so these are
   // only hidden when they are fixed or sticky, like a real banner.
-  const GENERIC_BANNERS = [
+  const GENERIC_FRAGMENTS = [
     "cookie-banner", "cookiebanner", "cookie-consent", "cookieconsent", "cookie-notice", "consent-banner", "cookie-bar", "cookie-popup",
     "cookie-wall", "cookiewall", "consent-wall", "cmpwall", "cookie-overlay", "consent-overlay", "cmp-overlay",
-  ]
+  ];
+  const GENERIC_BANNERS = GENERIC_FRAGMENTS
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
 
   const BANNERS = KNOWN_BANNERS + "," + GENERIC_BANNERS;
+  // Pages toggle classes all the time (hover, animation, live data), so a class
+  // change is only worth a scan when the new class could name a banner: a
+  // generic fragment or a known platform's class.
+  const CLASS_HINT = new RegExp([...GENERIC_FRAGMENTS, ...KNOWN_BANNERS.match(/(?<=\.)[\w-]+/g)].join("|"), "i");
 
   // Reject buttons with stable ids/classes, tried before any text matching.
   const KNOWN_REJECT = [
@@ -93,6 +98,7 @@
   `;
 
   let observer = null;
+  let attributeObserver = null;
   let timer = 0;
   let stopTimer = 0;
   // Clicking waits for storage, so a paused site never gets a click. Hiding
@@ -105,6 +111,8 @@
   // Records since injection, a rough size of the page.
   let recorded = 0;
   let overflow = false;
+  // Elements whose id, class or role changed since the last scan.
+  const changed = new Set();
   const seen = new Set();
   // Styles changed to turn scrolling back on, with the page's own inline value.
   const unlocked = [];
@@ -187,16 +195,13 @@
       overflow = false;
       roots.push(document);
     } else {
+      for (const el of changed) if (el.isConnected && el.matches(BANNERS)) seen.add(el);
       const nodes = new Set();
       let previous = null;
       for (const records of added) {
         for (const record of records) {
           // That node's whole subtree is searched, so this record adds nothing.
           if (previous?.contains(record.target)) continue;
-          if (record.type === "attributes") {
-            if (record.target.matches(BANNERS)) seen.add(record.target);
-            continue;
-          }
           for (const node of record.addedNodes) {
             if (node.nodeType === 1 && node.isConnected) { nodes.add(node); previous = node; }
           }
@@ -210,6 +215,7 @@
     }
     added.length = 0;
     queued = 0;
+    changed.clear();
     const containers = banners(roots);
     if (!containers.length || !allowed) return;
     if (!rejected) {
@@ -265,9 +271,18 @@
       else if (!overflow) added.push(records);
       schedule();
     });
-    // IDs and classes can change after their elements were inserted.
-    observer.observe(document.documentElement, {
-      childList: true, subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    // IDs and classes can change after their elements were inserted. A
+    // separate observer keeps these records, which hold no removed nodes, out
+    // of the cap and the batch size above.
+    attributeObserver = new MutationObserver((records) => {
+      for (const { target, attributeName } of records) {
+        if (attributeName !== "class" || CLASS_HINT.test(target.getAttribute("class"))) changed.add(target);
+      }
+      if (changed.size) schedule();
+    });
+    attributeObserver.observe(document.documentElement, {
+      subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
     });
     scan();
     // A cached candidate's stylesheet may load without any DOM change.
@@ -279,6 +294,7 @@
 
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
+    if (attributeObserver) { attributeObserver.disconnect(); attributeObserver = null; }
     clearTimeout(stopTimer);
     window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", startStopTimer);
