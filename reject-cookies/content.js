@@ -8,6 +8,8 @@
   // Consent scripts load late; stop watching this long after the page is
   // first visible.
   const WATCH_MS = 20000;
+  // Fewer queued records than this are always walked, see scan().
+  const BATCH_FLOOR = 2000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
   const KNOWN_BANNERS = [
@@ -190,8 +192,9 @@
     // Walking a batch that makes up most of the page (a large page parsed in
     // one go) costs more than searching the document. Since this needs the
     // page to have doubled, these full scans add up to about two of the
-    // final page.
-    if (full || overflow || queued * 2 > recorded) {
+    // final page. Records only stand in for page size: one record can add a
+    // whole app built by script, so smaller batches are always walked.
+    if (full || overflow || (queued > BATCH_FLOOR && queued * 2 > recorded)) {
       overflow = false;
       roots.push(document);
     } else {
@@ -263,8 +266,6 @@
       // Keep parser batches intact; walking every added node here delays parsing.
       // A throttled background tab can queue minutes of records, and each one
       // holds its removed nodes, so past a cap one full scan replaces them.
-      // Visible tabs scan every 150 ms; a large page's parser alone passes
-      // the cap there, and full scans would replace cheap incremental ones.
       queued += records.length;
       recorded += records.length;
       if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
