@@ -2,9 +2,9 @@
   cursor: zoom-in;
 }
 
-/* Derived from the dialog's state, so the page can't stay locked if a Turbo
-   navigation removes the dialog while it is open. */
-html:has(.ghil[open]) {
+/* Derived from the lightbox's state, so the page can't stay locked if a Turbo
+   navigation removes it while it is open. */
+html:has(.ghil:popover-open) {
   overflow: hidden;
 }
 
@@ -21,6 +21,11 @@ html:has(.ghil[open]) {
   background: transparent;
   color: #fff;
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* It takes focus on open only so the keyboard works; the buttons show focus. */
+.ghil:focus {
+  outline: none;
 }
 
 .ghil::backdrop {
