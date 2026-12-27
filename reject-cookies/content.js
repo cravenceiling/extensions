@@ -45,10 +45,16 @@
   const GENERIC_BANNERS = GENERIC_FRAGMENTS
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
-  // Querying GENERIC_BANNERS directly is slow. Each of its case-insensitive
+  // Querying GENERIC_BANNERS directly is slow. Each of its 30 case-insensitive
   // selectors scans every element's whole class string, and utility-CSS pages
-  // have long ones. This regex reads each string once and passes only the few
-  // candidates that need the exact selector check.
+  // have long ones. Every fragment contains "cookie", "consent" or "cmp", so
+  // these six selectors find a superset natively, and only those few candidates
+  // get the regex and the exact selector check. A JS walk over every element
+  // is slower on pages with 100k+ elements: the content script's world builds
+  // a wrapper object for each element it touches.
+  const GENERIC_CANDIDATES = ["cookie", "consent", "cmp"]
+    .flatMap((s) => [`[id*="${s}" i]`, `[class*="${s}" i]`])
+    .join(",");
   const GENERIC_HINT = new RegExp(GENERIC_FRAGMENTS.join("|"), "i");
 
   // Reject buttons with stable ids/classes, tried before any text matching.
@@ -132,12 +138,11 @@
 
   function banners() {
     const found = [...document.querySelectorAll(KNOWN_BANNERS)];
-    for (const el of document.getElementsByTagName("*")) {
+    for (const el of document.querySelectorAll(GENERIC_CANDIDATES)) {
       // Arbitrary-value utility classes are never a banner's name, but can
       // contain one: X's toast layer has bottom-[calc(var(--x-cookie-banner-clearance)+20px)].
       const idHit = GENERIC_HINT.test(el.getAttribute("id") || "");
-      if (!idHit && !(GENERIC_HINT.test(el.getAttribute("class") || "") &&
-          [...el.classList].some((c) => !/[[(]/.test(c) && GENERIC_HINT.test(c)))) continue;
+      if (!idHit && ![...el.classList].some((c) => !/[[(]/.test(c) && GENERIC_HINT.test(c))) continue;
       if (!el.matches(GENERIC_BANNERS)) continue;
       if (el.classList.contains(HIDDEN_CLASS) || isFloating(el)) {
         el.classList.add(HIDDEN_CLASS);
