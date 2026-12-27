@@ -101,6 +101,8 @@
   let rejected = false;
   let unlockScheduled = false;
   const added = [];
+  let queued = 0;
+  let overflow = false;
   const seen = new Set();
   // Styles changed to turn scrolling back on, with the page's own inline value.
   const unlocked = [];
@@ -175,7 +177,8 @@
 
   function scan(full = true) {
     const roots = [];
-    if (full) {
+    if (full || overflow) {
+      overflow = false;
       roots.push(document);
     } else {
       const nodes = new Set();
@@ -200,6 +203,7 @@
       }
     }
     added.length = 0;
+    queued = 0;
     const containers = banners(roots);
     if (!containers.length || !allowed) return;
     if (!rejected) {
@@ -245,7 +249,10 @@
     if (observer) return;
     observer = new MutationObserver((records) => {
       // Keep parser batches intact; walking every added node here delays parsing.
-      added.push(records);
+      // A throttled background tab can queue minutes of records, and each one
+      // holds its removed nodes, so past a cap one full scan replaces them.
+      if ((queued += records.length) > 5000) { added.length = 0; overflow = true; }
+      else added.push(records);
       schedule();
     });
     // IDs and classes can change after their elements were inserted.
