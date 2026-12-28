@@ -117,8 +117,10 @@
   // Elements added while deferred. Unlike records, these hold no removed
   // nodes, and the ones removed again are dropped when the set fills up.
   const deferredAdded = new Set();
-  // Too much changed while deferred: the next scan searches the document.
+  // Too much changed while hidden: the next scan searches the document.
   let overflow = false;
+  // The scan run as the tab is shown, see shown().
+  let showing = false;
   // Elements whose id, class or role changed since the last scan.
   const changed = new Set();
   const seen = new Set();
@@ -256,11 +258,10 @@
       const followUps = () => {
         for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(); unlockScroll(); } }, ms);
       };
-      // In a visible tab they start after the next frame, so a click from the
-      // scan run on show doesn't hold back the first paint. A hidden tab gets
-      // no frames, and these would then run right after it is shown.
-      if (document.hidden) followUps();
-      else requestAnimationFrame(followUps);
+      // After a click from the scan run on show, they start after the next
+      // frame so a full scan doesn't hold back the first paint.
+      if (showing) requestAnimationFrame(followUps);
+      else followUps();
     }
   }
 
@@ -294,7 +295,10 @@
     if (document.hidden) return;
     // A tab hidden again before the window ends still gets its changes checked.
     stopTimer ||= setTimeout(() => { if (stale) scan(false); stopWatching(); }, WATCH_MS);
-    if (stale) scan(false);
+    if (!stale) return;
+    showing = true;
+    scan(false);
+    showing = false;
   }
 
   function start() {
@@ -307,9 +311,15 @@
     if (observer) return;
     observer = new MutationObserver((records) => {
       // Keep parser batches intact; walking every added node here delays parsing.
+      // A throttled background tab that is still loading can queue minutes of
+      // records, and each one holds its removed nodes, so past a cap one full
+      // scan replaces them.
       recorded += records.length;
-      if (!deferred()) { queued += records.length; added.push(records); }
-      else if (!overflow) {
+      if (!deferred()) {
+        queued += records.length;
+        if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
+        else if (!overflow) added.push(records);
+      } else if (!overflow) {
         for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) deferredAdded.add(node);
         trim();
       }
