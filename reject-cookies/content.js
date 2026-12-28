@@ -112,7 +112,9 @@
   let queued = 0;
   // Records since injection, a rough size of the page.
   let recorded = 0;
-  let overflow = false;
+  // Something changed while the tab was hidden; the document is searched
+  // when it is shown.
+  let stale = false;
   // Elements whose id, class or role changed since the last scan.
   const changed = new Set();
   const seen = new Set();
@@ -196,8 +198,8 @@
     // page to have doubled, these full scans add up to about two of the
     // final page. Records only stand in for page size: one record can add a
     // whole app built by script, so smaller batches are always walked.
-    if (full || overflow || (queued > BATCH_FLOOR && queued * 2 > recorded)) {
-      overflow = false;
+    if (full || (queued > BATCH_FLOOR && queued * 2 > recorded)) {
+      stale = false;
       roots.push(document);
     } else {
       for (const el of changed) if (el.isConnected && el.matches(BANNERS)) seen.add(el);
@@ -248,17 +250,23 @@
     }
   }
 
-  // setTimeout instead of requestAnimationFrame: rAF doesn't run in
-  // background tabs, so a tab opened in the background would never be scanned.
+  // A hidden tab only notes that something changed. Nobody sees its banner,
+  // and the watch window starts only once the tab is shown, so a busy page
+  // opened in the background (a feed, a stream) would otherwise be scanned
+  // after every change for as long as it stays hidden. The cost: a tab that
+  // is never shown gets no reject click.
   function schedule() {
-    if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
+    if (document.hidden) stale = true;
+    else if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
   }
 
-  function startStopTimer() {
-    if (document.visibilityState === "visible") {
-      stopTimer = setTimeout(stopWatching, WATCH_MS);
-      document.removeEventListener("visibilitychange", startStopTimer);
-    }
+  // visibilitychange runs before the shown tab's first frame, so a banner
+  // added while hidden is hidden before it can be seen.
+  function shown() {
+    if (document.hidden) return;
+    // A tab hidden again before the window ends still gets its changes checked.
+    stopTimer ||= setTimeout(() => { if (stale) scan(); stopWatching(); }, WATCH_MS);
+    if (stale) scan();
   }
 
   function start() {
@@ -271,20 +279,19 @@
     if (observer) return;
     observer = new MutationObserver((records) => {
       // Keep parser batches intact; walking every added node here delays parsing.
-      // A throttled background tab can queue minutes of records, and each one
-      // holds its removed nodes, so past a cap one full scan replaces them.
-      queued += records.length;
+      // Records from a hidden tab are dropped, since each holds its removed
+      // nodes and the scan on show searches the whole document anyway.
       recorded += records.length;
-      if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
-      else if (!overflow) added.push(records);
+      if (!document.hidden) { queued += records.length; added.push(records); }
       schedule();
     });
     observer.observe(document.documentElement, { childList: true, subtree: true });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
-    // of the cap and the batch size above. A candidate's class change can make
-    // it fixed, so it counts even when the new class names no banner.
+    // of the batch size above. A candidate's class change can make it fixed,
+    // so it counts even when the new class names no banner.
     attributeObserver = new MutationObserver((records) => {
+      if (document.hidden) { schedule(); return; }
       for (const { target, attributeName } of records) {
         if (attributeName !== "class" || seen.has(target) || CLASS_HINT.test(target.getAttribute("class"))) changed.add(target);
       }
@@ -297,18 +304,19 @@
     // A cached candidate's stylesheet may load without any DOM change.
     if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
     schedule();
-    document.addEventListener("visibilitychange", startStopTimer);
-    startStopTimer();
+    document.addEventListener("visibilitychange", shown);
+    shown();
   }
 
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
     if (attributeObserver) { attributeObserver.disconnect(); attributeObserver = null; }
     clearTimeout(stopTimer);
+    stopTimer = 0;
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
     window.removeEventListener("load", schedule);
-    document.removeEventListener("visibilitychange", startStopTimer);
+    document.removeEventListener("visibilitychange", shown);
   }
 
   function stop() {
@@ -319,7 +327,7 @@
     timer = 0;
     added.length = 0;
     queued = 0;
-    overflow = false;
+    stale = false;
     changed.clear();
     seen.clear();
     document.getElementById(STYLE_ID)?.remove();

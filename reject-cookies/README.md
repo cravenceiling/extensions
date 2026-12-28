@@ -8,7 +8,7 @@ Gets cookie banners out of the way without giving consent. When a banner has a r
 - Other banners are recognized by class or id names like `cookie-banner` or `cookie-consent`, and only when they are fixed or sticky on screen. A static element with one of those names stays visible.
 - Reject buttons are matched by their whole label in English, Spanish, German, French, Italian, Portuguese and Dutch. "Reject" matches. "Learn how to reject cookies" doesn't.
 - It looks for buttons only inside a banner it found. A "Decline" button elsewhere on the page is never clicked.
-- It clicks at most once per page. It stops watching 20 seconds after the page is first shown, so a tab opened in the background still gets checked when you switch to it.
+- It clicks at most once per page. A tab in the background is left alone until you switch to it, and is checked before it is drawn. Watching stops 20 seconds after the page is first shown.
 
 Buttons inside a frame from the same site (AppConsent) are found. Some platforms (Sourcepoint, TrustArc) draw their buttons inside a frame from another site, which an extension's page script can't reach. Those banners are hidden, not rejected.
 
