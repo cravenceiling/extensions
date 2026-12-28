@@ -252,10 +252,11 @@
         // Changes inside a shadow root or an iframe's document reach no
         // observer here, so those containers are walked every time.
         if (observer && !checked.has(container) && !container.shadowRoot && !container.querySelector("iframe")) {
+          // Forgetting is enough: a scan still only runs when the page
+          // observers ask for one, so an animated banner adds no scans.
           const watcher = new MutationObserver(() => {
             watcher.disconnect();
             checked.delete(container);
-            schedule();
           });
           // characterData: frameworks relabel a button by editing its text node.
           watcher.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
