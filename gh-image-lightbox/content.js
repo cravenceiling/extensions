@@ -7,7 +7,10 @@
   // A removed popover hides without any event, as when Turbo swaps out <body>
   // or a GitHub dialog holding the lightbox is removed. Watched only while open.
   const removal = new MutationObserver(() => {
-    if (!dialog.matches(":popover-open")) unlock();
+    if (!dialog.matches(":popover-open")) {
+      unlock();
+      unmute();
+    }
   });
 
   // A repository file has several URLs: the image loads from /raw/ (or
@@ -161,12 +164,11 @@
     // or that dialog leaves it inert. Removing it (also what GitHub's Turbo
     // navigation does when it swaps out <body>) hides it.
     const host = img.closest("dialog:modal") || document.body;
-    if (dialog.parentNode !== host) {
-      host.append(dialog);
-      // A closed dialog stops drawing the lightbox but would leave it open,
-      // with the page locked and keys captured.
-      if (host !== document.body) host.addEventListener("close", close, { once: true });
-    }
+    if (dialog.parentNode !== host) host.append(dialog);
+    // A closed dialog stops drawing the lightbox but would leave it open, with
+    // the page locked and keys captured. Added on every open, since GitHub
+    // reopens the same dialog; adding it again while still pending is a no-op.
+    if (host !== document.body) host.addEventListener("close", close, { once: true });
     const body = img.closest(".markdown-body");
     // Skip images that aren't rendered, like the light-mode copy of a README
     // image that has a dark-mode variant.
