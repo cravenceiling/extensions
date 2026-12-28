@@ -304,7 +304,6 @@
       else if (!overflow) added.push(records);
       schedule();
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
     // of the cap and the batch size above. A candidate's class change can make
@@ -315,15 +314,29 @@
       }
       if (changed.size) schedule();
     });
-    attributeObserver.observe(document.documentElement, {
-      subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
-    });
-    scan();
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
+    else watch();
     // A cached candidate's stylesheet may load without any DOM change.
     if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
     schedule();
     document.addEventListener("visibilitychange", startStopTimer);
     startStopTimer();
+  }
+
+  // An observer active while the parser runs gets a record for every parsed
+  // node, which delayed DOMContentLoaded on the HTML spec by over a third.
+  // Known platforms are hidden by the CSS meanwhile; the rest waits for this
+  // full scan, which still runs if the watch window ended during a long parse.
+  // Consent scripts insert their banners after parsing, so this rarely waits.
+  function watch() {
+    document.removeEventListener("DOMContentLoaded", watch);
+    if (observer) {
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      attributeObserver.observe(document.documentElement, {
+        subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
+      });
+    }
+    scan();
   }
 
   function stopWatching() {
@@ -341,6 +354,7 @@
 
   function stop() {
     allowed = false;
+    document.removeEventListener("DOMContentLoaded", watch);
     unlockScheduled = false;
     stopWatching();
     clearTimeout(timer);
