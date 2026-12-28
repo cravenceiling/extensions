@@ -4,6 +4,11 @@
   let index = 0;
   // Page elements this script marked aria-hidden while the lightbox is open.
   let muted = [];
+  // A removed popover hides without any event, as when Turbo swaps out <body>
+  // or a GitHub dialog holding the lightbox is removed. Watched only while open.
+  const removal = new MutationObserver(() => {
+    if (!dialog.matches(":popover-open")) unlock();
+  });
 
   // A repository file has several URLs: the image loads from /raw/ (or
   // raw.githubusercontent.com, or media.githubusercontent.com for LFS) while
@@ -103,6 +108,21 @@
     });
   }
 
+  // An attribute on <html> rather than html:has(.ghil:popover-open), which made
+  // Chrome recheck <html>, walking every element, on each text or element
+  // change anywhere on the page, open or not. GitHub's CSS keys nothing on this
+  // attribute, so toggling it restyles only <html>; a class or an inline
+  // overflow measured far slower on large pages.
+  function lock() {
+    document.documentElement.setAttribute("data-ghil-lock", "");
+    removal.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  function unlock() {
+    removal.disconnect();
+    document.documentElement.removeAttribute("data-ghil-lock");
+  }
+
   function unmute() {
     for (const el of muted) el.removeAttribute("aria-hidden");
     muted = [];
@@ -111,6 +131,7 @@
   function close() {
     if (!dialog.matches(":popover-open")) return;
     dialog.hidePopover();
+    unlock();
     unmute();
     view.removeAttribute("src");
     if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -153,6 +174,7 @@
     if (!dialog.matches(":popover-open")) {
       opener = document.activeElement;
       dialog.showPopover();
+      lock();
       dialog.focus();
       // Chrome ignores aria-modal, so without inert a screen reader would still
       // read the whole page. Live regions stay so GitHub's notices are heard.
