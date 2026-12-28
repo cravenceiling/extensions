@@ -116,6 +116,11 @@
   // Elements whose id, class or role changed since the last scan.
   const changed = new Set();
   const seen = new Set();
+  // Containers whose buttons were checked without a match, each with an
+  // observer that forgets it on any change inside. A consent platform's vendor
+  // list can hold thousands of buttons, and reading each label forces layout,
+  // so walking them on every scan of a busy page adds up to seconds.
+  const checked = new Map();
   // Styles changed to turn scrolling back on, with the page's own inline value.
   const unlocked = [];
 
@@ -154,7 +159,11 @@
     const known = [];
     const generic = [];
     for (const el of seen) {
-      if (!el.isConnected) seen.delete(el);
+      if (!el.isConnected) {
+        seen.delete(el);
+        checked.get(el)?.disconnect();
+        checked.delete(el);
+      }
       else if (el.matches(KNOWN_BANNERS)) known.push(el);
       else if (el.matches(GENERIC_BANNERS)) {
         // Adding a class it already has still fires an attribute record.
@@ -229,6 +238,9 @@
     if (!containers.length || !allowed) return;
     if (!rejected) {
       for (const container of containers) {
+        // Full scans walk every container again, as a backstop for changes no
+        // observer reports. Attaching a shadow root is one of them.
+        if (!full && checked.has(container) && !container.shadowRoot) continue;
         const button =
           within(container, KNOWN_REJECT)[0] ||
           within(container, CLICKABLE).find((el) => REJECT_TEXT.test(label(el)));
@@ -236,6 +248,18 @@
           button.click();
           rejected = true;
           break;
+        }
+        // Changes inside a shadow root or an iframe's document reach no
+        // observer here, so those containers are walked every time.
+        if (observer && !checked.has(container) && !container.shadowRoot && !container.querySelector("iframe")) {
+          const watcher = new MutationObserver(() => {
+            watcher.disconnect();
+            checked.delete(container);
+            schedule();
+          });
+          // characterData: frameworks relabel a button by editing its text node.
+          watcher.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
+          checked.set(container, watcher);
         }
       }
     }
@@ -304,6 +328,9 @@
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
     if (attributeObserver) { attributeObserver.disconnect(); attributeObserver = null; }
+    // A memo nobody watches can go stale, so later scans walk everything.
+    for (const watcher of checked.values()) watcher.disconnect();
+    checked.clear();
     clearTimeout(stopTimer);
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
