@@ -499,7 +499,8 @@ let _changedWhileHidden = false;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !_changedWhileHidden) return;
   _changedWhileHidden = false;
-  if (_enabled && _applied) { scanShadowHosts(document); fullRescan(); }
+  // The shadow-root scan on show runs in its own visibilitychange listener.
+  if (_enabled && _applied) fullRescan();
 });
 
 function startObserver() {
