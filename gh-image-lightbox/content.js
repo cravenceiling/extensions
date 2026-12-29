@@ -99,6 +99,23 @@
     prev = dialog.querySelector(".ghil-prev");
     next = dialog.querySelector(".ghil-next");
 
+    // Firefox skips a scroll container with nothing to scroll when it picks
+    // what a wheel scrolls, so the CSS alone would let the page move. Ctrl is
+    // page zoom.
+    dialog.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey) return;
+        const room =
+          (e.deltaY < 0 && stage.scrollTop > 0) ||
+          (e.deltaY > 0 && stage.scrollTop + stage.clientHeight < stage.scrollHeight) ||
+          (e.deltaX < 0 && stage.scrollLeft > 0) ||
+          (e.deltaX > 0 && stage.scrollLeft + stage.clientWidth < stage.scrollWidth);
+        if (!room || !stage.contains(e.target)) e.preventDefault();
+      },
+      { passive: false },
+    );
+
     dialog.addEventListener("click", (e) => {
       if (e.target === view) {
         dialog.classList.toggle("ghil-zoomed");
@@ -190,11 +207,17 @@
       const items = [...dialog.querySelectorAll("a, button")].filter((el) => !el.hidden);
       const i = items.indexOf(document.activeElement);
       items.at(e.shiftKey ? (i <= 0 ? -1 : i - 1) : (i + 1) % items.length).focus();
-    } else if (e.target === document.body && /^(Page(Up|Down)|Home|End|Arrow(Up|Down)| )$/.test(e.key)) {
-      // From <body> these scroll the page, which the lightbox only blocks for
-      // scrolls that start inside it.
+    } else if (/^(Page(Up|Down)|Home|End|Arrow(Up|Down)| )$/.test(e.key) && !(e.key === " " && e.target.closest("button"))) {
+      // These would scroll the page: from <body> in any browser, and from
+      // inside the lightbox in Firefox, which doesn't stop at it.
       e.preventDefault();
     }
+  });
+
+  // In Chrome a classic page scrollbar stays usable beside the lightbox; a
+  // press on it targets <html>.
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target === document.documentElement && dialog?.matches(":popover-open")) close();
   });
 
   // Turbo removes the lightbox without calling close(), and its page snapshot
