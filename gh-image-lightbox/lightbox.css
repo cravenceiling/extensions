@@ -2,13 +2,12 @@
   cursor: zoom-in;
 }
 
-/* Set by the script while the lightbox is open. Important so an inline
-   overflow the page puts on <html> doesn't undo the lock. */
-html[data-ghil-lock] {
-  overflow: hidden !important;
-}
-
+/* The page stays still because the lightbox covers it as a scroll container
+   that keeps scrolls from chaining past it. Hiding the root's overflow instead
+   repaints the whole page, seconds on a large pull request. */
 .ghil {
+  overflow: hidden;
+  overscroll-behavior: contain;
   position: fixed;
   inset: 0;
   width: 100vw;
