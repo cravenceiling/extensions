@@ -208,6 +208,12 @@ function injectShadowCSS(root) {
   style.id = SHADOW_STYLE_ID;
   style.textContent = SHADOW_CSS;
   root.appendChild(style);
+  // Chat can replace the root's children (React clears its container on
+  // mount), which would take the style with it.
+  _shadowObserver ||= new MutationObserver((records) => {
+    for (const r of records) if (!r.target.getElementById(SHADOW_STYLE_ID)) injectShadowCSS(r.target);
+  });
+  _shadowObserver.observe(root, { childList: true });
 }
 
 // Chat's shadow hosts are plain divs with no stable marker, so treat any
@@ -237,6 +243,7 @@ function scanAddedForShadow(nodes) {
       _shadowRetryNodes.clear();
     });
   }
+  armShadowPoll();
 }
 
 function removeShadowCSS() {
@@ -244,15 +251,42 @@ function removeShadowCSS() {
   _shadowRoots.clear();
 }
 
-// attachShadow and changes inside shadow roots don't reach the
-// MutationObserver, so poll.
+// attachShadow doesn't reach the MutationObserver. Hosts seen on live X get
+// their root at insertion, so scan once a second after the page changes, plus
+// a slow poll for a root attached to a host that is already in place.
+let _shadowPoll = 0;
+let _shadowObserver = null;
+
+function armShadowPoll() {
+  if (_shadowPoll || document.hidden) return;
+  _shadowPoll = setTimeout(() => { _shadowPoll = 0; scanShadowHosts(document); }, 1000);
+}
+
 function startShadowTimer() {
-  if (!_shadowTimer) _shadowTimer = setInterval(() => scanShadowHosts(document), 1000);
+  if (!_shadowTimer && !document.hidden) {
+    _shadowTimer = setInterval(() => scanShadowHosts(document), 30000);
+  }
 }
 
 function stopShadowTimer() {
-  if (_shadowTimer) { clearInterval(_shadowTimer); _shadowTimer = 0; }
+  clearTimeout(_shadowPoll);
+  clearInterval(_shadowTimer);
+  _shadowPoll = _shadowTimer = 0;
+  _shadowObserver?.disconnect();
 }
+
+// No polling while hidden; catch up when the tab is shown.
+document.addEventListener("visibilitychange", () => {
+  if (!_applied) return;
+  if (document.hidden) {
+    clearTimeout(_shadowPoll);
+    clearInterval(_shadowTimer);
+    _shadowPoll = _shadowTimer = 0;
+  } else {
+    scanShadowHosts(document);
+    startShadowTimer();
+  }
+});
 
 // ── theme-color meta (browser UI and installed PWA) ──────────────
 
