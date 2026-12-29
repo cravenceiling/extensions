@@ -16,7 +16,10 @@
   const PARSE_RECORDS = 30000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
-  const KNOWN_BANNERS = [
+  // Searching the document for the whole list checks every element against
+  // each selector. Searched one at a time, a selector led by an id takes
+  // Chrome's id lookup and one led by a class is a quick walk.
+  const KNOWN_LIST = [
     "#onetrust-consent-sdk", // OneTrust
     "#CybotCookiebotDialog", "#CybotCookiebotDialogBodyUnderlay", // Cookiebot
     "#didomi-host", // Didomi
@@ -39,7 +42,8 @@
     "#axeptio_overlay", // Axeptio
     "#appconsent", // AppConsent (SFBX)
     "#acceptationCMPWall", // Prisa sites (El País, AS), next to their Didomi banner
-  ].join(",");
+  ];
+  const KNOWN_BANNERS = KNOWN_LIST.join(",");
 
   // Class/id fragments that usually mean a cookie banner. Too broad to hide
   // blindly (a page wrapper can be called "has-cookie-consent"), so these are
@@ -53,10 +57,6 @@
     .join(",");
 
   const BANNERS = KNOWN_BANNERS + "," + GENERIC_BANNERS;
-  // Searching the document for the whole list checks every element against
-  // each selector. Searched one at a time, a selector led by an id takes
-  // Chrome's id lookup and one led by a class is a quick walk.
-  const KNOWN_LIST = KNOWN_BANNERS.split(",");
   // Pages toggle classes all the time (hover, animation, live data), so a class
   // change is only worth a scan when the new class could name a banner: a
   // generic fragment or a known platform's class.
