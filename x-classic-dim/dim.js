@@ -386,11 +386,28 @@ function flushScan() {
   for (const node of batch) dimSubtree(node);
 }
 
+const DIM_TAGS = "div,main,aside,header,nav,section,article,footer,button";
+const DIALOG = '[role="dialog"], [aria-modal="true"]';
+// What dimElement can change: inline backgrounds (via the CSSOM or raw text
+// like "#000"), plus what it reads the computed background of. Inside a dialog
+// that is everything, so dialogs are walked in full. One native query keeps
+// the rest of each added subtree out of the isolated world.
+const DIM_CANDIDATES = `${DIALOG}, [data-testid="DMDrawer"], [data-testid="sheetDialog"], .jf-element, [style*="background" i]`;
+
 function dimSubtree(root) {
   dimElement(root);
-  for (const el of root.querySelectorAll("div,main,aside,header,nav,section,article,footer,button")) {
-    dimElement(el);
+  if (root.closest(DIALOG)) return dimAll(root);
+  let dialog = null;
+  for (const el of root.querySelectorAll(DIM_CANDIDATES)) {
+    // Document order: a dialog's descendants follow it and were just walked.
+    if (dialog?.contains(el)) continue;
+    if (el.matches(DIM_TAGS)) dimElement(el);
+    if (el.matches(DIALOG)) { dialog = el; dimAll(el); }
   }
+}
+
+function dimAll(root) {
+  for (const el of root.querySelectorAll(DIM_TAGS)) dimElement(el);
 }
 
 // Dialogs often set their background from a class rather than inline style.
