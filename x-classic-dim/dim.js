@@ -198,11 +198,9 @@ if (localStorage.getItem(EARLY_KEY) !== "0" &&
 // ── Shadow roots (X Chat) ─────────────────────────────────────────
 
 const SHADOW_STYLE_ID = "xcd-dim-shadow-css";
-const _shadowRoots = new Set();
 let _shadowTimer = 0;
 
 function injectShadowCSS(root) {
-  _shadowRoots.add(root);
   if (root.getElementById(SHADOW_STYLE_ID)) return;
   const style = document.createElement("style");
   style.id = SHADOW_STYLE_ID;
@@ -239,9 +237,13 @@ function scanAddedForShadow(nodes) {
   }
 }
 
+// Looks the roots up again instead of keeping them, so roots of unmounted hosts
+// can be collected. "*" rather than "div": scanAddedForShadow styles added
+// hosts of any tag.
 function removeShadowCSS() {
-  for (const root of _shadowRoots) root.getElementById(SHADOW_STYLE_ID)?.remove();
-  _shadowRoots.clear();
+  for (const el of document.querySelectorAll("*")) {
+    el.shadowRoot?.getElementById(SHADOW_STYLE_ID)?.remove();
+  }
 }
 
 // attachShadow and changes inside shadow roots don't reach the
