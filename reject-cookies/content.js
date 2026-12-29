@@ -16,7 +16,10 @@
   const PARSE_RECORDS = 30000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
-  const KNOWN_BANNERS = [
+  // Searching the document for the whole list checks every element against
+  // each selector. Searched one at a time, a selector led by an id takes
+  // Chrome's id lookup and one led by a class is a quick walk.
+  const KNOWN_LIST = [
     "#onetrust-consent-sdk", // OneTrust
     "#CybotCookiebotDialog", "#CybotCookiebotDialogBodyUnderlay", // Cookiebot
     "#didomi-host", // Didomi
@@ -39,7 +42,8 @@
     "#axeptio_overlay", // Axeptio
     "#appconsent", // AppConsent (SFBX)
     "#acceptationCMPWall", // Prisa sites (El País, AS), next to their Didomi banner
-  ].join(",");
+  ];
+  const KNOWN_BANNERS = KNOWN_LIST.join(",");
 
   // Class/id fragments that usually mean a cookie banner. Too broad to hide
   // blindly (a page wrapper can be called "has-cookie-consent"), so these are
@@ -154,7 +158,15 @@
   function banners(roots) {
     for (const root of roots) {
       if (root !== document && root.matches(KNOWN_BANNERS)) seen.add(root);
-      for (const el of root.querySelectorAll(KNOWN_BANNERS)) seen.add(el);
+      if (root !== document) for (const el of root.querySelectorAll(KNOWN_BANNERS)) seen.add(el);
+      else {
+        const known = [];
+        for (const selector of KNOWN_LIST) known.push(...document.querySelectorAll(selector));
+        // Document order, as one search returns them: the first container
+        // found is the first one tried.
+        known.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+        for (const el of known) seen.add(el);
+      }
       const generic = [...root.querySelectorAll(GENERIC_BANNERS)];
       if (root !== document && root.matches(GENERIC_BANNERS)) generic.push(root);
       // A generic candidate's stylesheet may still be loading.
@@ -202,7 +214,9 @@
     el.style.setProperty(prop, value, "important");
   }
 
-  function scan(full = true) {
+  // A full scan searches the whole document; recheck walks every container's
+  // buttons again, even ones remembered as having no match.
+  function scan(full = true, recheck = full) {
     const roots = [];
     // Walking a batch that makes up most of the page (a large page parsed in
     // one go) costs more than searching the document. Since this needs the
@@ -242,9 +256,9 @@
     if (!containers.length || !allowed) return;
     if (!rejected) {
       for (const container of containers) {
-        // Full scans walk every container again, as a backstop for changes no
+        // Rechecks walk every container again, as a backstop for changes no
         // observer reports. Attaching a shadow root is one of them.
-        if (!full && checked.has(container) && !container.shadowRoot) continue;
+        if (!recheck && checked.has(container) && !container.shadowRoot) continue;
         const button =
           within(container, KNOWN_REJECT)[0] ||
           within(container, CLICKABLE).find((el) => REJECT_TEXT.test(label(el)));
@@ -271,9 +285,11 @@
     if (!unlockScheduled) {
       unlockScheduled = true;
       // Scan again too: buttons inside an iframe can appear after the last
-      // change the observer sees.
+      // change the observer sees. While the observers run they have reported
+      // every container, so only those are rechecked; once they stop, or
+      // pause for a big parse, the document is searched again.
       // A site paused since then keeps its banner, so skip these.
-      for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(); unlockScroll(); } }, ms);
+      for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(!observer || (recorded > PARSE_RECORDS && document.readyState === "loading"), true); unlockScroll(); } }, ms);
     }
   }
 
