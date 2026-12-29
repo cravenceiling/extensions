@@ -2,10 +2,10 @@
   cursor: zoom-in;
 }
 
-/* Derived from the lightbox's state, so the page can't stay locked if a Turbo
-   navigation removes it while it is open. */
-html:has(.ghil:popover-open) {
-  overflow: hidden;
+/* Set by the script while the lightbox is open. Important so an inline
+   overflow the page puts on <html> doesn't undo the lock. */
+html[data-ghil-lock] {
+  overflow: hidden !important;
 }
 
 .ghil {
