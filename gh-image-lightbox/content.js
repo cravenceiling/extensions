@@ -1,7 +1,15 @@
 (() => {
-  let dialog, stage, view, counter, original, link, prev, next;
+  let dialog, stage, view, counter, original, link, prev, next, opener;
   let gallery = [];
   let index = 0;
+  // Page elements this script marked aria-hidden while the lightbox is open.
+  let muted = [];
+  // A removed popover hides without any event, as when Turbo swaps out <body>
+  // or a GitHub dialog holding the lightbox is removed, and the page would stay
+  // muted. Watched only while open.
+  const removal = new MutationObserver(() => {
+    if (!dialog.matches(":popover-open")) unmute();
+  });
 
   // A repository file has several URLs: the image loads from /raw/ (or
   // raw.githubusercontent.com, or media.githubusercontent.com for LFS) while
@@ -52,8 +60,18 @@
   }
 
   function build() {
-    dialog = document.createElement("dialog");
+    // A popover rather than a modal <dialog>: showModal() and close() make the
+    // rest of the page inert, which restyles every element and freezes the tab
+    // for seconds on large pull requests. The modal behavior is done by hand:
+    // focus moves in and back, Tab stays inside, and the page can't scroll.
+    // "manual" so GitHub's own popovers opening or closing can't close it.
+    dialog = document.createElement("div");
     dialog.className = "ghil";
+    dialog.popover = "manual";
+    dialog.tabIndex = -1;
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-label", "Image viewer");
     // Keep the dialog out of Turbo's page snapshots, or Back/Forward restores a
     // frozen open copy with no listeners.
     dialog.setAttribute("data-turbo-temporary", "");
@@ -81,19 +99,45 @@
     prev = dialog.querySelector(".ghil-prev");
     next = dialog.querySelector(".ghil-next");
 
+    // Firefox skips a scroll container with nothing to scroll when it picks
+    // what a wheel scrolls, so the CSS alone would let the page move. Ctrl is
+    // page zoom.
+    dialog.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.ctrlKey) return;
+        const room =
+          (e.deltaY < 0 && stage.scrollTop > 0) ||
+          (e.deltaY > 0 && stage.scrollTop + stage.clientHeight < stage.scrollHeight) ||
+          (e.deltaX < 0 && stage.scrollLeft > 0) ||
+          (e.deltaX > 0 && stage.scrollLeft + stage.clientWidth < stage.scrollWidth);
+        if (!room || !stage.contains(e.target)) e.preventDefault();
+      },
+      { passive: false },
+    );
+
     dialog.addEventListener("click", (e) => {
       if (e.target === view) {
         dialog.classList.toggle("ghil-zoomed");
         stage.scrollTo(0, 0);
       } else if (e.target.closest(".ghil-prev")) show(index - 1);
       else if (e.target.closest(".ghil-next")) show(index + 1);
-      else if (e.target === dialog || e.target === stage || e.target.closest(".ghil-close")) dialog.close();
+      else if (e.target === dialog || e.target === stage || e.target.closest(".ghil-close")) close();
     });
-    dialog.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowLeft") show(index - 1);
-      else if (e.key === "ArrowRight") show(index + 1);
-    });
-    dialog.addEventListener("close", () => view.removeAttribute("src"));
+  }
+
+  function unmute() {
+    removal.disconnect();
+    for (const el of muted) el.removeAttribute("aria-hidden");
+    muted = [];
+  }
+
+  function close() {
+    if (!dialog.matches(":popover-open")) return;
+    dialog.hidePopover();
+    unmute();
+    view.removeAttribute("src");
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
   }
 
   function show(i) {
@@ -116,20 +160,69 @@
 
   function open(img) {
     if (!dialog) build();
-    // GitHub's Turbo navigation can swap out <body>, taking the dialog with it.
-    // A dialog removed while open keeps its open attribute, which would make
-    // showModal() below get skipped.
-    if (!dialog.isConnected) {
-      dialog.close();
-      document.body.append(dialog);
-    }
+    // Inside a modal dialog of GitHub's the lightbox has to be its descendant,
+    // or that dialog leaves it inert. Removing it (also what GitHub's Turbo
+    // navigation does when it swaps out <body>) hides it.
+    const host = img.closest("dialog:modal") || document.body;
+    if (dialog.parentNode !== host) host.append(dialog);
+    // A closed dialog stops drawing the lightbox but would leave it open, with
+    // the page muted and keys captured. Added on every open, since GitHub
+    // reopens the same dialog; adding it again while still pending is a no-op.
+    if (host !== document.body) host.addEventListener("close", close, { once: true });
     const body = img.closest(".markdown-body");
     // Skip images that aren't rendered, like the light-mode copy of a README
     // image that has a dark-mode variant.
     gallery = [...body.querySelectorAll("img")].filter((i) => i.getClientRects().length && isLightboxable(i));
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.matches(":popover-open")) {
+      opener = document.activeElement;
+      dialog.showPopover();
+      dialog.focus();
+      // Chrome ignores aria-modal, so without inert a screen reader would still
+      // read the whole page. Live regions stay so GitHub's notices are heard.
+      unmute();
+      muted = [...document.body.children].filter(
+        (el) => !el.contains(dialog) && !el.hasAttribute("aria-hidden") && !el.matches("[aria-live]"),
+      );
+      for (const el of muted) el.setAttribute("aria-hidden", "true");
+      removal.observe(document.documentElement, { childList: true, subtree: true });
+    }
     show(gallery.indexOf(img));
   }
+
+  // On the document rather than the lightbox: a focused button that gets hidden
+  // (Next on the last image) drops focus to <body>.
+  document.addEventListener("keydown", (e) => {
+    if (!dialog?.matches(":popover-open") || !(dialog.contains(e.target) || e.target === document.body)) return;
+    // Alt/Cmd+Arrow is the browser's Back and Forward.
+    const plain = !e.altKey && !e.ctrlKey && !e.metaKey;
+    if (plain && e.key === "ArrowLeft") show(index - 1);
+    else if (plain && e.key === "ArrowRight") show(index + 1);
+    else if (e.key === "Escape") {
+      // Or a GitHub dialog the lightbox sits in would close along with it.
+      e.preventDefault();
+      close();
+    } else if (e.key === "Tab") {
+      // The page behind isn't inert, so cycle through the lightbox's controls.
+      e.preventDefault();
+      const items = [...dialog.querySelectorAll("a, button")].filter((el) => !el.hidden);
+      const i = items.indexOf(document.activeElement);
+      items.at(e.shiftKey ? (i <= 0 ? -1 : i - 1) : (i + 1) % items.length).focus();
+    } else if (/^(Page(Up|Down)|Home|End|Arrow(Up|Down)| )$/.test(e.key) && !(e.key === " " && e.target.closest("button"))) {
+      // These would scroll the page: from <body> in any browser, and from
+      // inside the lightbox in Firefox, which doesn't stop at it.
+      e.preventDefault();
+    }
+  });
+
+  // In Chrome a classic page scrollbar stays usable beside the lightbox; a
+  // press on it targets <html>.
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target === document.documentElement && dialog?.matches(":popover-open")) close();
+  });
+
+  // Turbo removes the lightbox without calling close(), and its page snapshot
+  // would keep the marks on Back.
+  document.addEventListener("turbo:before-cache", unmute);
 
   // The cursor needs the same link check as the click, which CSS can't do.
   document.addEventListener("mouseover", (e) => {

@@ -10,9 +10,16 @@
   const WATCH_MS = 20000;
   // Fewer queued records than this are always walked, see scan().
   const BATCH_FLOOR = 2000;
+  // Records past which a page still parsing is left alone until the parse
+  // ends, see start(). Above what a long article produces (about two records
+  // per element), so only big pages pay the full scan when watching resumes.
+  const PARSE_RECORDS = 30000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
-  const KNOWN_BANNERS = [
+  // Searching the document for the whole list checks every element against
+  // each selector. Searched one at a time, a selector led by an id takes
+  // Chrome's id lookup and one led by a class is a quick walk.
+  const KNOWN_LIST = [
     "#onetrust-consent-sdk", // OneTrust
     "#CybotCookiebotDialog", "#CybotCookiebotDialogBodyUnderlay", // Cookiebot
     "#didomi-host", // Didomi
@@ -35,7 +42,8 @@
     "#axeptio_overlay", // Axeptio
     "#appconsent", // AppConsent (SFBX)
     "#acceptationCMPWall", // Prisa sites (El País, AS), next to their Didomi banner
-  ].join(",");
+  ];
+  const KNOWN_BANNERS = KNOWN_LIST.join(",");
 
   // Class/id fragments that usually mean a cookie banner. Too broad to hide
   // blindly (a page wrapper can be called "has-cookie-consent"), so these are
@@ -124,6 +132,11 @@
   // Elements whose id, class or role changed since the last scan.
   const changed = new Set();
   const seen = new Set();
+  // Containers whose buttons were checked without a match, each with an
+  // observer that forgets it on any change inside. A consent platform's vendor
+  // list can hold thousands of buttons, and reading each label forces layout,
+  // so walking them on every scan of a busy page adds up to seconds.
+  const checked = new Map();
   // Styles changed to turn scrolling back on, with the page's own inline value.
   const unlocked = [];
 
@@ -153,7 +166,15 @@
   function banners(roots) {
     for (const root of roots) {
       if (root !== document && root.matches(KNOWN_BANNERS)) seen.add(root);
-      for (const el of root.querySelectorAll(KNOWN_BANNERS)) seen.add(el);
+      if (root !== document) for (const el of root.querySelectorAll(KNOWN_BANNERS)) seen.add(el);
+      else {
+        const known = [];
+        for (const selector of KNOWN_LIST) known.push(...document.querySelectorAll(selector));
+        // Document order, as one search returns them: the first container
+        // found is the first one tried.
+        known.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+        for (const el of known) seen.add(el);
+      }
       const generic = [...root.querySelectorAll(GENERIC_BANNERS)];
       if (root !== document && root.matches(GENERIC_BANNERS)) generic.push(root);
       // A generic candidate's stylesheet may still be loading.
@@ -162,7 +183,11 @@
     const known = [];
     const generic = [];
     for (const el of seen) {
-      if (!el.isConnected) seen.delete(el);
+      if (!el.isConnected) {
+        seen.delete(el);
+        checked.get(el)?.disconnect();
+        checked.delete(el);
+      }
       else if (el.matches(KNOWN_BANNERS)) known.push(el);
       else if (el.matches(GENERIC_BANNERS)) {
         // Adding a class it already has still fires an attribute record.
@@ -197,7 +222,9 @@
     el.style.setProperty(prop, value, "important");
   }
 
-  function scan(full = true) {
+  // A full scan searches the whole document; recheck walks every container's
+  // buttons again, even ones remembered as having no match.
+  function scan(full = true, recheck = full) {
     const roots = [];
     // Walking a batch that makes up most of the page (a large page parsed in
     // one go) costs more than searching the document. Since this needs the
@@ -240,6 +267,9 @@
     if (!containers.length || !allowed) return;
     if (!rejected) {
       for (const container of containers) {
+        // Rechecks walk every container again, as a backstop for changes no
+        // observer reports. Attaching a shadow root is one of them.
+        if (!recheck && checked.has(container) && !container.shadowRoot) continue;
         const button =
           within(container, KNOWN_REJECT)[0] ||
           within(container, CLICKABLE).find((el) => REJECT_TEXT.test(label(el)));
@@ -248,15 +278,30 @@
           rejected = true;
           break;
         }
+        // Changes inside a shadow root or an iframe's document reach no
+        // observer here, so those containers are walked every time.
+        if (observer && !checked.has(container) && !container.shadowRoot && !container.querySelector("iframe")) {
+          // Forgetting is enough: a scan still only runs when the page
+          // observers ask for one, so an animated banner adds no scans.
+          const watcher = new MutationObserver(() => {
+            watcher.disconnect();
+            checked.delete(container);
+          });
+          // characterData: frameworks relabel a button by editing its text node.
+          watcher.observe(container, { subtree: true, childList: true, characterData: true, attributes: true });
+          checked.set(container, watcher);
+        }
       }
     }
     if (!unlockScheduled) {
       unlockScheduled = true;
       // Scan again too: buttons inside an iframe can appear after the last
-      // change the observer sees.
+      // change the observer sees. While the observers run they have reported
+      // every container, so only those are rechecked; once they stop, or
+      // pause for a big parse, the document is searched again.
       // A site paused since then keeps its banner, so skip these.
       const followUps = () => {
-        for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(); unlockScroll(); } }, ms);
+        for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(!observer || (recorded > PARSE_RECORDS && document.readyState === "loading"), true); unlockScroll(); } }, ms);
       };
       // After a click from the scan run on show, they start after the next
       // frame so a full scan doesn't hold back the first paint.
@@ -272,8 +317,10 @@
   // otherwise the scan on show would have to search the whole page and hold
   // back its first paint. So its first banner is usually rejected before it
   // is shown, and only a banner added later waits for the tab to be shown.
+  // Once watching has stopped nothing scans on show, and the only scan left
+  // is the one on load, so that one runs.
   function deferred() {
-    return document.hidden && document.readyState === "complete";
+    return observer && document.hidden && document.readyState === "complete";
   }
 
   function schedule() {
@@ -324,8 +371,17 @@
         trim();
       }
       schedule();
+      // Observing a big page while it parses costs a record per node, which
+      // delayed DOMContentLoaded on the HTML spec by over a third. Banners near
+      // the top are in by now, and known platforms stay hidden by the CSS.
+      if (recorded > PARSE_RECORDS && document.readyState === "loading") {
+        observer.disconnect();
+        attributeObserver.disconnect();
+        // "interactive" rather than DOMContentLoaded, which also waits for
+        // deferred and module scripts.
+        document.addEventListener("readystatechange", watch);
+      }
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
     // of the batch size above. A candidate's class change can make it fixed,
@@ -338,30 +394,54 @@
       if (changed.size) schedule();
       if (deferred()) trim();
     });
-    attributeObserver.observe(document.documentElement, {
-      subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
-    });
-    scan();
+    watch();
     // A cached candidate's stylesheet may load without any DOM change.
-    if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
-    schedule();
+    if (document.readyState !== "complete") window.addEventListener("load", loaded, { once: true });
     document.addEventListener("visibilitychange", shown);
     shown();
+  }
+
+  // Also runs when a big parse paused observing and has ended, and
+  // still scans if the watch window ended meanwhile. The scan waits for the
+  // timer, so it runs after the page's own listeners and stop() cancels it.
+  function watch() {
+    document.removeEventListener("readystatechange", watch);
+    if (observer) {
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      attributeObserver.observe(document.documentElement, {
+        subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
+      });
+    }
+    overflow = true;
+    schedule();
+  }
+
+  // Once watching has stopped no candidates are kept, so search everything.
+  function loaded() {
+    if (!observer) overflow = true;
+    schedule();
   }
 
   function stopWatching() {
     if (observer) { observer.disconnect(); observer = null; }
     if (attributeObserver) { attributeObserver.disconnect(); attributeObserver = null; }
+    // A memo nobody watches can go stale, so later scans walk everything.
+    for (const watcher of checked.values()) watcher.disconnect();
+    checked.clear();
     clearTimeout(stopTimer);
     stopTimer = 0;
+    // A page still parsing after the window, as one that streams forever,
+    // gets one last search for what came in while observing was paused.
+    if (document.readyState === "loading") { overflow = true; schedule(); }
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
-    window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", shown);
   }
 
   function stop() {
     allowed = false;
+    document.removeEventListener("readystatechange", watch);
+    window.removeEventListener("load", loaded);
     unlockScheduled = false;
     stopWatching();
     clearTimeout(timer);

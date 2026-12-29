@@ -2,13 +2,12 @@
   cursor: zoom-in;
 }
 
-/* Derived from the dialog's state, so the page can't stay locked if a Turbo
-   navigation removes the dialog while it is open. */
-html:has(.ghil[open]) {
-  overflow: hidden;
-}
-
+/* The page stays still because the lightbox covers it as a scroll container
+   that keeps scrolls from chaining past it. Hiding the root's overflow instead
+   repaints the whole page, seconds on a large pull request. */
 .ghil {
+  overflow: hidden;
+  overscroll-behavior: contain;
   position: fixed;
   inset: 0;
   width: 100vw;
@@ -21,6 +20,11 @@ html:has(.ghil[open]) {
   background: transparent;
   color: #fff;
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+/* It takes focus on open only so the keyboard works; the buttons show focus. */
+.ghil:focus {
+  outline: none;
 }
 
 .ghil::backdrop {

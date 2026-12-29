@@ -198,16 +198,20 @@ if (localStorage.getItem(EARLY_KEY) !== "0" &&
 // ── Shadow roots (X Chat) ─────────────────────────────────────────
 
 const SHADOW_STYLE_ID = "xcd-dim-shadow-css";
-const _shadowRoots = new Set();
 let _shadowTimer = 0;
 
 function injectShadowCSS(root) {
-  _shadowRoots.add(root);
   if (root.getElementById(SHADOW_STYLE_ID)) return;
   const style = document.createElement("style");
   style.id = SHADOW_STYLE_ID;
   style.textContent = SHADOW_CSS;
   root.appendChild(style);
+  // Chat can replace the root's children (React clears its container on
+  // mount), which would take the style with it.
+  _shadowObserver ||= new MutationObserver((records) => {
+    for (const r of records) if (!r.target.getElementById(SHADOW_STYLE_ID)) injectShadowCSS(r.target);
+  });
+  _shadowObserver.observe(root, { childList: true });
 }
 
 // Chat's shadow hosts are plain divs with no stable marker, so treat any
@@ -237,22 +241,67 @@ function scanAddedForShadow(nodes) {
       _shadowRetryNodes.clear();
     });
   }
+  armShadowPoll();
 }
 
+// Looks the roots up again instead of keeping them, so roots of unmounted hosts
+// can be collected. "*" rather than "div": scanAddedForShadow styles added
+// hosts of any tag.
 function removeShadowCSS() {
-  for (const root of _shadowRoots) root.getElementById(SHADOW_STYLE_ID)?.remove();
-  _shadowRoots.clear();
+  for (const el of document.querySelectorAll("*")) {
+    el.shadowRoot?.getElementById(SHADOW_STYLE_ID)?.remove();
+  }
 }
 
-// attachShadow and changes inside shadow roots don't reach the
-// MutationObserver, so poll.
+// attachShadow doesn't reach the MutationObserver. Hosts seen on live X get
+// their root at insertion, so scan once a second after the page changes, plus
+// a slow poll for a root attached to a host that is already in place.
+let _shadowPoll = 0;
+// A change while a scan was pending gets one more scan, so a host inserted
+// just before a scan and given its root just after is still checked.
+let _shadowPollAgain = false;
+let _shadowObserver = null;
+
+function armShadowPoll() {
+  if (document.hidden) return;
+  if (_shadowPoll) { _shadowPollAgain = true; return; }
+  _shadowPoll = setTimeout(() => {
+    _shadowPoll = 0;
+    scanShadowHosts(document);
+    if (_shadowPollAgain) { _shadowPollAgain = false; armShadowPoll(); }
+  }, 1000);
+}
+
 function startShadowTimer() {
-  if (!_shadowTimer) _shadowTimer = setInterval(() => scanShadowHosts(document), 1000);
+  if (!_shadowTimer && !document.hidden) {
+    _shadowTimer = setInterval(() => scanShadowHosts(document), 30000);
+  }
 }
 
 function stopShadowTimer() {
-  if (_shadowTimer) { clearInterval(_shadowTimer); _shadowTimer = 0; }
+  clearTimeout(_shadowPoll);
+  clearInterval(_shadowTimer);
+  _shadowPoll = _shadowTimer = 0;
+  _shadowPollAgain = false;
+  _shadowObserver?.disconnect();
+  cancelAnimationFrame(_shadowRetryFrame);
+  _shadowRetryFrame = 0;
+  _shadowRetryNodes.clear();
 }
+
+// No polling while hidden; catch up when the tab is shown.
+document.addEventListener("visibilitychange", () => {
+  if (!_applied) return;
+  if (document.hidden) {
+    clearTimeout(_shadowPoll);
+    clearInterval(_shadowTimer);
+    _shadowPoll = _shadowTimer = 0;
+    _shadowPollAgain = false;
+  } else {
+    scanShadowHosts(document);
+    startShadowTimer();
+  }
+});
 
 // ── theme-color meta (browser UI and installed PWA) ──────────────
 
@@ -386,11 +435,28 @@ function flushScan() {
   for (const node of batch) dimSubtree(node);
 }
 
+const DIM_TAGS = "div,main,aside,header,nav,section,article,footer,button";
+const DIALOG = '[role="dialog"], [aria-modal="true"]';
+// What dimElement can change: inline backgrounds (via the CSSOM or raw text
+// like "#000"), plus what it reads the computed background of. Inside a dialog
+// that is everything, so dialogs are walked in full. One native query keeps
+// the rest of each added subtree out of the isolated world.
+const DIM_CANDIDATES = `${DIALOG}, [data-testid="DMDrawer"], [data-testid="sheetDialog"], .jf-element, [style*="background" i]`;
+
 function dimSubtree(root) {
   dimElement(root);
-  for (const el of root.querySelectorAll("div,main,aside,header,nav,section,article,footer,button")) {
-    dimElement(el);
+  if (root.closest(DIALOG)) return dimAll(root);
+  let dialog = null;
+  for (const el of root.querySelectorAll(DIM_CANDIDATES)) {
+    // Document order: a dialog's descendants follow it and were just walked.
+    if (dialog?.contains(el)) continue;
+    if (el.matches(DIM_TAGS)) dimElement(el);
+    if (el.matches(DIALOG)) { dialog = el; dimAll(el); }
   }
+}
+
+function dimAll(root) {
+  for (const el of root.querySelectorAll(DIM_TAGS)) dimElement(el);
 }
 
 // Dialogs often set their background from a class rather than inline style.
@@ -426,13 +492,25 @@ function scheduleRescans() {
 
 let _enabled = false;
 let _observer;
+// Hidden tabs run requestAnimationFrame rarely or never, so nodes queued there
+// would pile up (removed ones included) until the tab is shown. Scan once on return.
+let _changedWhileHidden = false;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !_changedWhileHidden) return;
+  _changedWhileHidden = false;
+  // The shadow-root scan on show runs in its own visibilitychange listener.
+  if (_enabled && _applied) fullRescan();
+});
 
 function startObserver() {
   if (_observer) return;
   _observer = new MutationObserver((mutations) => {
     try {
       if (_enabled && !_applied && document.body && isXDark()) syncDimWithTheme();
-      if (_enabled && _applied) {
+      if (_enabled && _applied && document.hidden) {
+        _changedWhileHidden = true;
+      } else if (_enabled && _applied) {
         for (const m of mutations) {
           if (!m.addedNodes.length) continue;
           queueScan(m.addedNodes);
