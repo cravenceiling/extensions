@@ -198,11 +198,9 @@ if (localStorage.getItem(EARLY_KEY) !== "0" &&
 // ── Shadow roots (X Chat) ─────────────────────────────────────────
 
 const SHADOW_STYLE_ID = "xcd-dim-shadow-css";
-const _shadowRoots = new Set();
 let _shadowTimer = 0;
 
 function injectShadowCSS(root) {
-  _shadowRoots.add(root);
   if (root.getElementById(SHADOW_STYLE_ID)) return;
   const style = document.createElement("style");
   style.id = SHADOW_STYLE_ID;
@@ -246,9 +244,13 @@ function scanAddedForShadow(nodes) {
   armShadowPoll();
 }
 
+// Looks the roots up again instead of keeping them, so roots of unmounted hosts
+// can be collected. "*" rather than "div": scanAddedForShadow styles added
+// hosts of any tag.
 function removeShadowCSS() {
-  for (const root of _shadowRoots) root.getElementById(SHADOW_STYLE_ID)?.remove();
-  _shadowRoots.clear();
+  for (const el of document.querySelectorAll("*")) {
+    el.shadowRoot?.getElementById(SHADOW_STYLE_ID)?.remove();
+  }
 }
 
 // attachShadow doesn't reach the MutationObserver. Hosts seen on live X get
@@ -433,11 +435,28 @@ function flushScan() {
   for (const node of batch) dimSubtree(node);
 }
 
+const DIM_TAGS = "div,main,aside,header,nav,section,article,footer,button";
+const DIALOG = '[role="dialog"], [aria-modal="true"]';
+// What dimElement can change: inline backgrounds (via the CSSOM or raw text
+// like "#000"), plus what it reads the computed background of. Inside a dialog
+// that is everything, so dialogs are walked in full. One native query keeps
+// the rest of each added subtree out of the isolated world.
+const DIM_CANDIDATES = `${DIALOG}, [data-testid="DMDrawer"], [data-testid="sheetDialog"], .jf-element, [style*="background" i]`;
+
 function dimSubtree(root) {
   dimElement(root);
-  for (const el of root.querySelectorAll("div,main,aside,header,nav,section,article,footer,button")) {
-    dimElement(el);
+  if (root.closest(DIALOG)) return dimAll(root);
+  let dialog = null;
+  for (const el of root.querySelectorAll(DIM_CANDIDATES)) {
+    // Document order: a dialog's descendants follow it and were just walked.
+    if (dialog?.contains(el)) continue;
+    if (el.matches(DIM_TAGS)) dimElement(el);
+    if (el.matches(DIALOG)) { dialog = el; dimAll(el); }
   }
+}
+
+function dimAll(root) {
+  for (const el of root.querySelectorAll(DIM_TAGS)) dimElement(el);
 }
 
 // Dialogs often set their background from a class rather than inline style.
@@ -473,13 +492,24 @@ function scheduleRescans() {
 
 let _enabled = false;
 let _observer;
+// Hidden tabs run requestAnimationFrame rarely or never, so nodes queued there
+// would pile up (removed ones included) until the tab is shown. Scan once on return.
+let _changedWhileHidden = false;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !_changedWhileHidden) return;
+  _changedWhileHidden = false;
+  if (_enabled && _applied) { scanShadowHosts(document); fullRescan(); }
+});
 
 function startObserver() {
   if (_observer) return;
   _observer = new MutationObserver((mutations) => {
     try {
       if (_enabled && !_applied && document.body && isXDark()) syncDimWithTheme();
-      if (_enabled && _applied) {
+      if (_enabled && _applied && document.hidden) {
+        _changedWhileHidden = true;
+      } else if (_enabled && _applied) {
         for (const m of mutations) {
           if (!m.addedNodes.length) continue;
           queueScan(m.addedNodes);
