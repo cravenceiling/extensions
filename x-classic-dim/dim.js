@@ -428,13 +428,24 @@ function scheduleRescans() {
 
 let _enabled = false;
 let _observer;
+// Hidden tabs run requestAnimationFrame rarely or never, so nodes queued there
+// would pile up (removed ones included) until the tab is shown. Scan once on return.
+let _changedWhileHidden = false;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !_changedWhileHidden) return;
+  _changedWhileHidden = false;
+  if (_enabled && _applied) { scanShadowHosts(document); fullRescan(); }
+});
 
 function startObserver() {
   if (_observer) return;
   _observer = new MutationObserver((mutations) => {
     try {
       if (_enabled && !_applied && document.body && isXDark()) syncDimWithTheme();
-      if (_enabled && _applied) {
+      if (_enabled && _applied && document.hidden) {
+        _changedWhileHidden = true;
+      } else if (_enabled && _applied) {
         for (const m of mutations) {
           if (!m.addedNodes.length) continue;
           queueScan(m.addedNodes);
