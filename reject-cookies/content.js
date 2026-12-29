@@ -10,6 +10,9 @@
   const WATCH_MS = 20000;
   // Fewer queued records than this are always walked, see scan().
   const BATCH_FLOOR = 2000;
+  // Records past which a page still parsing is left alone until
+  // DOMContentLoaded, see start().
+  const PARSE_RECORDS = 10000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
   const KNOWN_BANNERS = [
@@ -303,6 +306,14 @@
       if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
       else if (!overflow) added.push(records);
       schedule();
+      // Observing a big page while it parses costs a record per node, which
+      // delayed DOMContentLoaded on the HTML spec by over a third. Banners near
+      // the top are in by now, and known platforms stay hidden by the CSS.
+      if (recorded > PARSE_RECORDS && document.readyState === "loading") {
+        observer.disconnect();
+        attributeObserver.disconnect();
+        document.addEventListener("DOMContentLoaded", watch);
+      }
     });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
@@ -314,20 +325,16 @@
       }
       if (changed.size) schedule();
     });
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch);
-    else watch();
+    watch();
     // A cached candidate's stylesheet may load without any DOM change.
-    if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
-    schedule();
+    if (document.readyState !== "complete") window.addEventListener("load", loaded, { once: true });
     document.addEventListener("visibilitychange", startStopTimer);
     startStopTimer();
   }
 
-  // An observer active while the parser runs gets a record for every parsed
-  // node, which delayed DOMContentLoaded on the HTML spec by over a third.
-  // Known platforms are hidden by the CSS meanwhile; the rest waits for this
-  // full scan, which still runs if the watch window ended during a long parse.
-  // Consent scripts insert their banners after parsing, so this rarely waits.
+  // Also runs at DOMContentLoaded when observing stopped for a big parse, and
+  // still scans if the watch window ended meanwhile. The scan waits for the
+  // timer, so it runs after the page's own listeners and stop() cancels it.
   function watch() {
     document.removeEventListener("DOMContentLoaded", watch);
     if (observer) {
@@ -336,7 +343,14 @@
         subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
       });
     }
-    scan();
+    overflow = true;
+    schedule();
+  }
+
+  // Once watching has stopped no candidates are kept, so search everything.
+  function loaded() {
+    if (!observer) overflow = true;
+    schedule();
   }
 
   function stopWatching() {
@@ -348,13 +362,13 @@
     clearTimeout(stopTimer);
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
-    window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", startStopTimer);
   }
 
   function stop() {
     allowed = false;
     document.removeEventListener("DOMContentLoaded", watch);
+    window.removeEventListener("load", loaded);
     unlockScheduled = false;
     stopWatching();
     clearTimeout(timer);
