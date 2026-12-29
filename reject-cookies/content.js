@@ -10,9 +10,10 @@
   const WATCH_MS = 20000;
   // Fewer queued records than this are always walked, see scan().
   const BATCH_FLOOR = 2000;
-  // Records past which a page still parsing is left alone until
-  // DOMContentLoaded, see start().
-  const PARSE_RECORDS = 10000;
+  // Records past which a page still parsing is left alone until the parse
+  // ends, see start(). Above what a long article produces (about two records
+  // per element), so only big pages pay the full scan when watching resumes.
+  const PARSE_RECORDS = 30000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
   const KNOWN_BANNERS = [
@@ -312,7 +313,9 @@
       if (recorded > PARSE_RECORDS && document.readyState === "loading") {
         observer.disconnect();
         attributeObserver.disconnect();
-        document.addEventListener("DOMContentLoaded", watch);
+        // "interactive" rather than DOMContentLoaded, which also waits for
+        // deferred and module scripts.
+        document.addEventListener("readystatechange", watch);
       }
     });
     // IDs and classes can change after their elements were inserted. A
@@ -332,11 +335,11 @@
     startStopTimer();
   }
 
-  // Also runs at DOMContentLoaded when observing stopped for a big parse, and
+  // Also runs when a big parse paused observing and has ended, and
   // still scans if the watch window ended meanwhile. The scan waits for the
   // timer, so it runs after the page's own listeners and stop() cancels it.
   function watch() {
-    document.removeEventListener("DOMContentLoaded", watch);
+    document.removeEventListener("readystatechange", watch);
     if (observer) {
       observer.observe(document.documentElement, { childList: true, subtree: true });
       attributeObserver.observe(document.documentElement, {
@@ -360,6 +363,9 @@
     for (const watcher of checked.values()) watcher.disconnect();
     checked.clear();
     clearTimeout(stopTimer);
+    // A page still parsing after the window, as one that streams forever,
+    // gets one last search for what came in while observing was paused.
+    if (document.readyState === "loading") { overflow = true; schedule(); }
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
     document.removeEventListener("visibilitychange", startStopTimer);
@@ -367,7 +373,7 @@
 
   function stop() {
     allowed = false;
-    document.removeEventListener("DOMContentLoaded", watch);
+    document.removeEventListener("readystatechange", watch);
     window.removeEventListener("load", loaded);
     unlockScheduled = false;
     stopWatching();
