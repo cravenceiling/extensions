@@ -255,11 +255,19 @@ function removeShadowCSS() {
 // their root at insertion, so scan once a second after the page changes, plus
 // a slow poll for a root attached to a host that is already in place.
 let _shadowPoll = 0;
+// A change while a scan was pending gets one more scan, so a host inserted
+// just before a scan and given its root just after is still checked.
+let _shadowPollAgain = false;
 let _shadowObserver = null;
 
 function armShadowPoll() {
-  if (_shadowPoll || document.hidden) return;
-  _shadowPoll = setTimeout(() => { _shadowPoll = 0; scanShadowHosts(document); }, 1000);
+  if (document.hidden) return;
+  if (_shadowPoll) { _shadowPollAgain = true; return; }
+  _shadowPoll = setTimeout(() => {
+    _shadowPoll = 0;
+    scanShadowHosts(document);
+    if (_shadowPollAgain) { _shadowPollAgain = false; armShadowPoll(); }
+  }, 1000);
 }
 
 function startShadowTimer() {
@@ -272,7 +280,11 @@ function stopShadowTimer() {
   clearTimeout(_shadowPoll);
   clearInterval(_shadowTimer);
   _shadowPoll = _shadowTimer = 0;
+  _shadowPollAgain = false;
   _shadowObserver?.disconnect();
+  cancelAnimationFrame(_shadowRetryFrame);
+  _shadowRetryFrame = 0;
+  _shadowRetryNodes.clear();
 }
 
 // No polling while hidden; catch up when the tab is shown.
@@ -282,6 +294,7 @@ document.addEventListener("visibilitychange", () => {
     clearTimeout(_shadowPoll);
     clearInterval(_shadowTimer);
     _shadowPoll = _shadowTimer = 0;
+    _shadowPollAgain = false;
   } else {
     scanShadowHosts(document);
     startShadowTimer();
