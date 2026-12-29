@@ -10,6 +10,10 @@
   const WATCH_MS = 20000;
   // Fewer queued records than this are always walked, see scan().
   const BATCH_FLOOR = 2000;
+  // Records past which a page still parsing is left alone until the parse
+  // ends, see start(). Above what a long article produces (about two records
+  // per element), so only big pages pay the full scan when watching resumes.
+  const PARSE_RECORDS = 30000;
 
   // Containers (and overlays) of consent platforms, hidden by CSS right away.
   const KNOWN_BANNERS = [
@@ -303,8 +307,17 @@
       if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
       else if (!overflow) added.push(records);
       schedule();
+      // Observing a big page while it parses costs a record per node, which
+      // delayed DOMContentLoaded on the HTML spec by over a third. Banners near
+      // the top are in by now, and known platforms stay hidden by the CSS.
+      if (recorded > PARSE_RECORDS && document.readyState === "loading") {
+        observer.disconnect();
+        attributeObserver.disconnect();
+        // "interactive" rather than DOMContentLoaded, which also waits for
+        // deferred and module scripts.
+        document.addEventListener("readystatechange", watch);
+      }
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
     // of the cap and the batch size above. A candidate's class change can make
@@ -315,15 +328,32 @@
       }
       if (changed.size) schedule();
     });
-    attributeObserver.observe(document.documentElement, {
-      subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
-    });
-    scan();
+    watch();
     // A cached candidate's stylesheet may load without any DOM change.
-    if (document.readyState !== "complete") window.addEventListener("load", schedule, { once: true });
-    schedule();
+    if (document.readyState !== "complete") window.addEventListener("load", loaded, { once: true });
     document.addEventListener("visibilitychange", startStopTimer);
     startStopTimer();
+  }
+
+  // Also runs when a big parse paused observing and has ended, and
+  // still scans if the watch window ended meanwhile. The scan waits for the
+  // timer, so it runs after the page's own listeners and stop() cancels it.
+  function watch() {
+    document.removeEventListener("readystatechange", watch);
+    if (observer) {
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+      attributeObserver.observe(document.documentElement, {
+        subtree: true, attributes: true, attributeFilter: ["id", "class", "role"],
+      });
+    }
+    overflow = true;
+    schedule();
+  }
+
+  // Once watching has stopped no candidates are kept, so search everything.
+  function loaded() {
+    if (!observer) overflow = true;
+    schedule();
   }
 
   function stopWatching() {
@@ -333,14 +363,18 @@
     for (const watcher of checked.values()) watcher.disconnect();
     checked.clear();
     clearTimeout(stopTimer);
+    // A page still parsing after the window, as one that streams forever,
+    // gets one last search for what came in while observing was paused.
+    if (document.readyState === "loading") { overflow = true; schedule(); }
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
-    window.removeEventListener("load", schedule);
     document.removeEventListener("visibilitychange", startStopTimer);
   }
 
   function stop() {
     allowed = false;
+    document.removeEventListener("readystatechange", watch);
+    window.removeEventListener("load", loaded);
     unlockScheduled = false;
     stopWatching();
     clearTimeout(timer);
