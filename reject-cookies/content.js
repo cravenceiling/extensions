@@ -139,7 +139,15 @@
   let queued = 0;
   // Records since injection, a rough size of the page.
   let recorded = 0;
+  // Something changed while scans were deferred, see deferred().
+  let stale = false;
+  // Elements added while deferred. Unlike records, these hold no removed
+  // nodes, and the ones removed again are dropped when the set fills up.
+  const deferredAdded = new Set();
+  // Too much changed while hidden: the next scan searches the document.
   let overflow = false;
+  // The scan run as the tab is shown, see shown().
+  let showing = false;
   // Elements whose id, class or role changed since the last scan.
   const changed = new Set();
   const seen = new Set();
@@ -252,6 +260,7 @@
     // page to have doubled, these full scans add up to about two of the
     // final page. Records only stand in for page size: one record can add a
     // whole app built by script, so smaller batches are always walked.
+    stale = false;
     if (full || overflow || (queued > BATCH_FLOOR && queued * 2 > recorded)) {
       overflow = false;
       roots.push(document);
@@ -268,6 +277,7 @@
           }
         }
       }
+      for (const node of deferredAdded) if (node.isConnected) nodes.add(node);
       for (const node of nodes) {
         let parent = node.parentElement;
         while (parent && !nodes.has(parent)) parent = parent.parentElement;
@@ -277,6 +287,7 @@
     added.length = 0;
     queued = 0;
     changed.clear();
+    deferredAdded.clear();
     const containers = banners(roots);
     // Once watching has stopped, the scans still to come are full follow-ups,
     // which rebuild the candidates, and at most one already pending, so
@@ -318,21 +329,52 @@
       // every container, so only those are rechecked; once they stop, or
       // pause for a big parse, the document is searched again.
       // A site paused since then keeps its banner, so skip these.
-      for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(!observer || (recorded > PARSE_RECORDS && document.readyState === "loading"), true); unlockScroll(); } }, ms);
+      const followUps = () => {
+        for (const ms of [0, 1000, 3000, 6000]) setTimeout(() => { if (allowed) { scan(!observer || (recorded > PARSE_RECORDS && document.readyState === "loading"), true); unlockScroll(); } }, ms);
+      };
+      // After a click from the scan run on show, they start after the next
+      // frame so a full scan doesn't hold back the first paint.
+      if (showing) requestAnimationFrame(followUps);
+      else followUps();
     }
   }
 
-  // setTimeout instead of requestAnimationFrame: rAF doesn't run in
-  // background tabs, so a tab opened in the background would never be scanned.
+  // A hidden tab that has finished loading only notes what changed. The
+  // watch window starts only once the tab is shown, so a busy page left in
+  // the background (a feed, a stream) would otherwise be scanned after every
+  // change for as long as it stays hidden. Scans still run while it loads:
+  // otherwise the scan on show would have to search the whole page and hold
+  // back its first paint. So its first banner is usually rejected before it
+  // is shown, and only a banner added later waits for the tab to be shown.
+  // Once watching has stopped nothing scans on show, and the only scan left
+  // is the one on load, so that one runs.
+  function deferred() {
+    return observer && document.hidden && document.readyState === "complete";
+  }
+
   function schedule() {
-    if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
+    if (deferred()) stale = true;
+    else if (!timer) timer = setTimeout(() => { timer = 0; scan(false); }, 150);
   }
 
-  function startStopTimer() {
-    if (document.visibilityState === "visible") {
-      stopTimer = setTimeout(stopWatching, WATCH_MS);
-      document.removeEventListener("visibilitychange", startStopTimer);
-    }
+  // Bounds what a tab hidden for hours holds. A prune leaves at most half the
+  // cap or gives up, so a busy page pays for one at most every 1,000 changes.
+  function trim() {
+    if (deferredAdded.size + changed.size <= BATCH_FLOOR) return;
+    for (const set of [deferredAdded, changed]) for (const el of set) if (!el.isConnected) set.delete(el);
+    if (deferredAdded.size + changed.size > BATCH_FLOOR / 2) { overflow = true; deferredAdded.clear(); changed.clear(); }
+  }
+
+  // visibilitychange runs before the shown tab's first frame, so a banner
+  // added while hidden is hidden before it can be seen.
+  function shown() {
+    if (document.hidden) return;
+    // A tab hidden again before the window ends still gets its changes checked.
+    stopTimer ||= setTimeout(() => { if (stale) scan(false); stopWatching(); }, WATCH_MS);
+    if (!stale) return;
+    showing = true;
+    scan(false);
+    showing = false;
   }
 
   function start() {
@@ -345,12 +387,18 @@
     if (observer) return;
     observer = new MutationObserver((records) => {
       // Keep parser batches intact; walking every added node here delays parsing.
-      // A throttled background tab can queue minutes of records, and each one
-      // holds its removed nodes, so past a cap one full scan replaces them.
-      queued += records.length;
+      // A throttled background tab that is still loading can queue minutes of
+      // records, and each one holds its removed nodes, so past a cap one full
+      // scan replaces them.
       recorded += records.length;
-      if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
-      else if (!overflow) added.push(records);
+      if (!deferred()) {
+        queued += records.length;
+        if (document.hidden && queued > 5000) { added.length = 0; overflow = true; }
+        else if (!overflow) added.push(records);
+      } else if (!overflow) {
+        for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) deferredAdded.add(node);
+        trim();
+      }
       schedule();
       // Observing a big page while it parses costs a record per node, which
       // delayed DOMContentLoaded on the HTML spec by over a third. Banners near
@@ -365,19 +413,21 @@
     });
     // IDs and classes can change after their elements were inserted. A
     // separate observer keeps these records, which hold no removed nodes, out
-    // of the cap and the batch size above. A candidate's class change can make
-    // it fixed, so it counts even when the new class names no banner.
+    // of the batch size above. A candidate's class change can make it fixed,
+    // so it counts even when the new class names no banner.
     attributeObserver = new MutationObserver((records) => {
+      if (overflow) return;
       for (const { target, attributeName } of records) {
         if (attributeName !== "class" || seen.has(target) || CLASS_HINT.test(target.getAttribute("class"))) changed.add(target);
       }
       if (changed.size) schedule();
+      if (deferred()) trim();
     });
     watch();
     // A cached candidate's stylesheet may load without any DOM change.
     if (document.readyState !== "complete") window.addEventListener("load", loaded, { once: true });
-    document.addEventListener("visibilitychange", startStopTimer);
-    startStopTimer();
+    document.addEventListener("visibilitychange", shown);
+    shown();
   }
 
   // Also runs when a big parse paused observing and has ended, and
@@ -408,12 +458,13 @@
     for (const watcher of checked.values()) watcher.disconnect();
     checked.clear();
     clearTimeout(stopTimer);
+    stopTimer = 0;
     // A page still parsing after the window, as one that streams forever,
     // gets one last search for what came in while observing was paused.
     if (document.readyState === "loading") { overflow = true; schedule(); }
     // A scan still pending uses the candidates and clears them after.
     if (!timer) seen.clear();
-    document.removeEventListener("visibilitychange", startStopTimer);
+    document.removeEventListener("visibilitychange", shown);
   }
 
   function stop() {
@@ -426,7 +477,9 @@
     timer = 0;
     added.length = 0;
     queued = 0;
+    stale = false;
     overflow = false;
+    deferredAdded.clear();
     changed.clear();
     seen.clear();
     document.getElementById(STYLE_ID)?.remove();
