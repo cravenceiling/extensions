@@ -55,6 +55,25 @@
   const GENERIC_BANNERS = GENERIC_FRAGMENTS
     .flatMap((s) => [`body [id*="${s}" i]`, `body [class*="${s}" i]`])
     .join(",");
+  // Querying GENERIC_BANNERS directly is slow: each of its 15 case-insensitive
+  // class selectors scans every element's whole class string, and utility-CSS
+  // pages have long ones. These selectors find the few candidates natively,
+  // and only those get the regex and the exact selector check. Ids are short,
+  // so they stay case-insensitive. Class stems are case-sensitive, which skips
+  // the case folding. Dropping the first letter covers lowercase, Capitalized
+  // and camelCase names, and the cmp stems list the casings sites use. A name
+  // mixed-case past that, like COokie-banner, is missed. A JS walk over the
+  // elements instead is slower on pages with 100k+ elements: the content
+  // script's world builds a wrapper object for each element it touches.
+  const GENERIC_CANDIDATES = [
+    ...["cookie", "consent", "cmp"].map((s) => `[id*="${s}" i]`),
+    ...[
+      "ookie", "OOKIE", "onsent", "ONSENT",
+      "mpwall", "mpWall", "MPwall", "MPWall", "MPWALL",
+      "mp-overlay", "mp-Overlay", "MP-overlay", "MP-Overlay", "MP-OVERLAY",
+    ].map((s) => `[class*="${s}"]`),
+  ].join(",");
+  const GENERIC_HINT = new RegExp(GENERIC_FRAGMENTS.join("|"), "i");
 
   const BANNERS = KNOWN_BANNERS + "," + GENERIC_BANNERS;
   // Pages toggle classes all the time (hover, animation, live data), so a class
@@ -163,6 +182,15 @@
     return position === "fixed" || position === "sticky";
   }
 
+  // Arbitrary-value utility classes are never a banner's name, but can
+  // contain one: X's toast layer has bottom-[calc(var(--x-cookie-banner-clearance)+20px)].
+  // The regex runs first, so only a few elements get the slow selector check.
+  function isGeneric(el) {
+    const idHit = GENERIC_HINT.test(el.getAttribute("id") || "");
+    if (!idHit && ![...el.classList].some((c) => !/[[(]/.test(c) && GENERIC_HINT.test(c))) return false;
+    return el.matches(GENERIC_BANNERS);
+  }
+
   function banners(roots) {
     for (const root of roots) {
       if (root !== document && root.matches(KNOWN_BANNERS)) seen.add(root);
@@ -175,10 +203,10 @@
         known.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
         for (const el of known) seen.add(el);
       }
-      const generic = [...root.querySelectorAll(GENERIC_BANNERS)];
-      if (root !== document && root.matches(GENERIC_BANNERS)) generic.push(root);
+      const generic = [...root.querySelectorAll(GENERIC_CANDIDATES)];
+      if (root !== document && root.matches(GENERIC_CANDIDATES)) generic.push(root);
       // A generic candidate's stylesheet may still be loading.
-      for (const el of generic) seen.add(el);
+      for (const el of generic) if (isGeneric(el)) seen.add(el);
     }
     const known = [];
     const generic = [];
@@ -189,7 +217,8 @@
         checked.delete(el);
       }
       else if (el.matches(KNOWN_BANNERS)) known.push(el);
-      else if (el.matches(GENERIC_BANNERS)) {
+      // Changed elements join without the check above.
+      else if (isGeneric(el)) {
         // Adding a class it already has still fires an attribute record.
         if (el.classList.contains(HIDDEN_CLASS)) generic.push(el);
         else if (isFloating(el)) { el.classList.add(HIDDEN_CLASS); generic.push(el); }
