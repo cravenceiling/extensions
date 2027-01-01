@@ -1,0 +1,52 @@
+{
+  "manifest_version": 2,
+  "name": "Bangs",
+  "version": "1.0.0",
+  "description": "Runs !bangs typed in the address bar on your computer, and lets you add, change and delete them.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "storage",
+    "webRequest",
+    "webRequestBlocking",
+    "https://www.bing.com/search*",
+    "https://search.brave.com/search*",
+    "https://duckduckgo.com/*",
+    "https://ecosia.org/search*",
+    "https://www.google.com/search*",
+    "https://kagi.com/search*",
+    "https://www.mojeek.com/search*",
+    "https://www.qwant.com/*",
+    "https://startpage.com/search*",
+    "https://search.yahoo.com/search*",
+    "https://yandex.com/search/*"
+  ],
+  "content_security_policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'",
+  "background": {
+    "scripts": ["all-bangs.js", "store.js", "background.js"]
+  },
+  "browser_action": {
+    "default_title": "Change bangs",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bangs@cravenceiling",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Bangs</title>
+    <link rel="icon" href="icons/icon32.png" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Bangs</h1>
+        <p>Type <b>!bangs</b> in the address bar to come back here. Changes work right away.</p>
+      </header>
+      <div class="bar">
+        <input id="search" type="search" placeholder="Find a bang or a site" aria-label="Find a bang or a site" autocomplete="off" spellcheck="false" />
+        <button id="add" class="primary">Add bang</button>
+      </div>
+      <div id="new"></div>
+      <div id="lists"></div>
+    </main>
+    <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+
+    <template id="form">
+      <form novalidate>
+        <div class="fields">
+          <label class="name">Bang <span class="prefixed"><i>!</i><input name="name" autocomplete="off" spellcheck="false" /></span></label>
+          <label class="address">Address <input name="address" placeholder="https://example.com/search?q=%s" autocomplete="off" spellcheck="false" /></label>
+        </div>
+        <p class="hint" aria-live="polite"></p>
+        <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save</button></div>
+      </form>
+    </template>
+    <script src="all-bangs.js"></script>
+    <script src="store.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

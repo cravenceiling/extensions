@@ -15,7 +15,11 @@ PROFILE="${PROFILE:-$HOME/.helium-dev}"
 PORT="${PORT:-9333}"
 
 exts=""
-for manifest in */manifest.json; do exts="$exts,$PWD/${manifest%/manifest.json}"; done
+for manifest in */manifest.json; do
+  # Chromium no longer loads Manifest V2, which bangs needs to redirect searches.
+  grep -q '"manifest_version": 2' "$manifest" && continue
+  exts="$exts,$PWD/${manifest%/manifest.json}"
+done
 exts="${exts#,}"
 
 pid=$(lsof -tnP -iTCP:"$PORT" -sTCP:LISTEN | head -n 1 || true)
